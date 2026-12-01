@@ -1,6 +1,6 @@
 # XNTsrv to-do
 
-Status as of 2026-11-17. See `.github/README.md` for what XNTsrv is and how the pieces fit together.
+Status as of 2026-12-01. See `.github/README.md` for what XNTsrv is and how the pieces fit together.
 
 `master` is protected from here on: each piece of work below goes on its own branch and arrives by pull request. The next ones dig into the server itself (items 3, 4, 5 and 13.6), and the performance tests on WSL (item 15).
 
@@ -10,7 +10,7 @@ Status as of 2026-11-17. See `.github/README.md` for what XNTsrv is and how the 
 - Launcher (`xntsrv.exe`, `xntsrvw.exe`) with a GNU-style command line.
 - Linux-side bridge (`xntsrv-bridge`).
 - Services: **XNTsrv WSL** (Hyper-V socket) and **XNTsrv TCP** (network addresses).
-- **XNTsrv Session** service: starts the server at login.
+- **XNTsrv Session** service: runs each logged-in user's server, starting it at login and again if it ends, and ending it at logoff and when the service stops.
 - Setup tools: `xntsrv-register`, `xntsrv-unregister`, `xntsrv-reset`.
 - NSIS installer that packages the server built from this repository (falling back to the upstream VcXsrv release when no build is available).
 - End-to-end test on a real Windows 10 machine over the Hyper-V route.
@@ -32,10 +32,12 @@ In intended order.
 5. **Pick up xorg security fixes.** Upstream VcXsrv's last release was 21.1.16.1 (March 2025); check what xorg-server has fixed since.
 6. ~~**Linux-side setup.**~~ Done: `xntsrv-install.sh`, `xntsrv-update.sh` and `xntsrv-uninstall.sh` install the bridge as a systemd service and set `DISPLAY` and `XAUTHORITY`. Still to do here: fetch a prebuilt bridge from a release instead of building from source, and package-manager repositories.
 7. **Event Log output from the services.** Failures inside them are silent today.
-8. **Control Panel applet** (`xntsrv.cpl`) with a classic property sheet, opened from the tray menu's "Properties…" entry.
+8. **Control Panel item** (`xntsrv.cpl`): a small window in the style of Windows' own Control Panel items, with roughly four tabs: General, Network, WSL and VMware. Servers started by the Session service have no tray icon, so it is opened from Control Panel and the Start menu, not from a tray menu.
 9. **Group Policy templates** (ADMX).
 10. **XNTsrv VMware service.** Written: the service listens on the VMware (VMCI) socket, and `xntsrv-install.sh` accepts VMware guests. The bridge needs no VMware mode, since Linux reaches VMCI as the same vsock address it uses under WSL; its mappings can be overridden in `/etc/xntsrv/bridge.conf`. Tried on the maintainer's VMware machine (Ubuntu 24.04 guest): the guest's direct connection fails with `EINVAL`, and the kernel logs `Could not attach to queue pair with -10`, so that guest uses the XNTsrv TCP service over the host-only network instead. Still to do: find out why the VMCI connection is refused, and get the authentication cookies into the guest automatically instead of by copying them to `/etc/xntsrv/Xauthority` and `/etc/xntsrv/pulse-cookie`.
-11. **XNTsrv Session service and per-user displays.** The service is done: it starts the server for each user at login and for users already logged in, as that user and not elevated. Still to do: a display per user (today every server wants `:0`, so a second logged-in user's server fails to start), routing each user's connections to their own display, not starting a second server when one is already running, and restarting after a crash.
+11. **XNTsrv Session service and per-user displays.** The service runs the server for each logged-in user, as that user and not elevated, and owns it (see the branch below). Still to do: a display per user (today every server wants `:0`, so a second logged-in user's server fails to start), and routing each user's connections to their own display.
+    - ~~The Session service owns the servers it starts.~~ Done (PR #4): one job object per login session, so stopping or restarting the service ends them, and so does logging off. It starts them without a tray icon and restarts them when they exit, after 2 s, doubling while they keep failing within 10 s, up to a minute. Checked by hand on the WSL laptop (2026-12-01): start at logon, restart after a kill, the backoff, service stop and start, logoff and logon, and `wsl --shutdown` with the server running. Not checked: two users logged in at once. Restart limits wait for Event Log output (item 7), which comes next.
+    - To consider: Windows 10's per-user services (`SERVICE_USER_OWN_PROCESS`), the ones listed as `Name_1a2b3c` with a hex suffix, one instance per logged-in user, started at logon and stopped at logoff by Windows itself. They might replace the job bookkeeping. Find out first whether such an instance runs in the user's interactive session (the X server needs the desktop), how its instances can be stopped and disabled, and whether third-party services are supported, since Microsoft documents them mostly for administrators to turn off.
 12. **Releases.** Tagged, immutable GitHub releases instead of CI artifacts; code signing once there is a certificate.
 13. **Follow the Windows appearance.** Make X programs match the user's Windows settings, and follow changes to them. A per-user helper, started with the server, pushes settings to clients over X's own channels (XSETTINGS and the root window's resources), so it works for every kind of guest with nothing installed in it; files are used only where a program has to read them itself. Only the classic settings are read (colours, fonts, metrics, cursors), plus display scale and the light/dark switch; Aero effects are not. Uses Windows' built-in imaging, no bundled image library. In order:
     1. ~~DPI, UI font, cursor size and light/dark preference.~~ Done: `xntsrv-appearance.exe`, started by the launcher. Not yet checked: what each toolkit does with the values, and live changes on a real desktop.
@@ -52,6 +54,7 @@ In intended order.
     - The installer has components: XNTsrv (always), Audio, Files for Linux guests, Start menu shortcut.
     - The Linux install script maps `/run/xntsrv/pulse/native`, sets `PULSE_SERVER` and `PULSE_COOKIE` unless the session has its own sound server or `PULSE_SERVER` is set, and installs the ALSA PulseAudio plugin and client tools without asking (`XNTSRV_AUDIO=no` leaves sound out). The bridge moved to `/usr/local/lib/xntsrv/`, its settings to `/etc/xntsrv/bridge.conf`, and the scripts are run with `bash`; earlier installs are not migrated.
     - Tried on the WSL laptop (2026-11-18): playback works end to end (`sox`'s `play`) after removing the old install by hand. CI checks on Windows that the server starts, answers `pactl info` with the cookie, refuses without it, and ends with the X server.
+    - Idle cost, measured on the WSL laptop (2026-12-01; Realtek with Dolby effects, Windows 10 22H2) as `audiodg` CPU seconds per 10 s with nothing playing: no XNTsrv sound server 0, playback only 0.06, playback with `module-suspend-on-idle` 0, the microphone 2.7, the microphone suspended 1.95. PulseAudio marks a suspended microphone `SUSPENDED`, but this `module-waveout` keeps Windows' recording device open, so its effects keep running (about a fifth of a core, for every logged-in user's server), and Windows shows the microphone in use for as long as the server runs. The launcher now suspends devices idle for 10 s; the microphone itself is still to decide: off by default, opened only while something records (which needs a fixed `module-waveout` or a module of our own), or accepted as it is.
     - Still to do: the microphone, programs beyond `sox` (Audacity, mpv with `--ao=pulse` and `--ao=alsa`, a browser, `mikmod`), the VMware route, and what happens when the Windows default device changes during playback. **Pinned for the performance tests (item 15):** latency (`parec | pacat` round trip), crackling under load, and the sample rate it settles on. To watch: whether clients behind the relayed Unix socket try shared memory. pulseaudio-win32's last release is from 2021 and is 32-bit with only `module-waveout` (no WASAPI), so a newer build, or one of our own, may be needed. A desktop guest with its own sound server could get a tunnel to Windows (`module-tunnel-sink`) instead of being left alone. With several users logged in, only the first user's sound server can run (item 11).
 
 15. **Performance tests on WSL, for the README.** **Pinned.** Measure picture and sound on the WSL route and put the results in a table near the top of `.github/README.md`, with a screenshot or short video. Do it on the WSL development machine, where the Windows side can be built and tested natively.
@@ -61,7 +64,9 @@ In intended order.
 
 ## Known gaps
 
-- Restarting the XNTsrv Session service, or starting XNTsrv from the Start menu, while a server is already running starts a second one, which fails with an error box (item 11).
+- Starting XNTsrv from the Start menu while the Session service's server is running starts a second one, which fails with an error box (item 11), and overwrites the running server's log (`%TEMP%\XNTsrv.0.log`), which both use. A launcher check for a server already serving the session's display would fix both. The service itself no longer does: it leaves a running server alone.
+- A session whose server the Session service did not start (one started from the Start menu) stays unsupervised: when that server ends, the service does not take over, so the session has no server until the next logon or a restart of the service.
+- The Session service starts an ended server again with no limit, only waiting longer (up to a minute) while it keeps failing at once, and says nothing about it outside `--console` until it has Event Log output (item 7).
 - The services always forward to display `:0`, and with several users logged in the WSL service uses the first WSL VM it finds (item 11).
 - The WSL service polls for WSL restarts every few seconds instead of being notified.
 - The stock server opens its TCP port on every interface; a firewall rule blocks inbound connections to it (item 4).
@@ -73,5 +78,5 @@ In intended order.
 
 ## Tests still to run by hand
 
-- Restart WSL (`wsl --shutdown`) with the server left running, and check clients reconnect.
+- Two users logged in at once with the Session service running (the second one's server cannot have `:0`; item 11): check that the service backs off quietly.
 - Switch from the WSL service to the TCP service, including with a VPN kill switch active.
