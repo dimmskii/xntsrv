@@ -138,7 +138,7 @@ The X server and the sound server listen only on this computer (`127.0.0.1`). Ea
 | XNTsrv WSL | with Windows | The Hyper-V socket of the running WSL virtual machine. Follows WSL restarts. |
 | XNTsrv TCP | only when you start it | This computer's network addresses, limited to the local subnet by a firewall rule. To restrict it further, list addresses or adapter names in the `Listen` value (`REG_MULTI_SZ`) under `HKLM\SOFTWARE\XNTsrv\TCP`. Carries sound only when the `Audio` value there is 1. |
 | XNTsrv VMware | only when you start it | The VMware (VMCI) socket, for Linux virtual machines under VMware Workstation or Player on this computer. Not working yet: on the one real machine tried, the guest could not open the connection. Use XNTsrv TCP from VMware guests for now. |
-| XNTsrv Session | with Windows | Not a route: runs the X server for each user while they are logged in, starting it again if it ends. Stopping or restarting it closes those servers and the Linux programs on them. With several users logged in at once, only the first server can run for now. |
+| XNTsrv Session | with Windows | Not a route: runs the X server for each user while they are logged in, starting it again if it ends. Stopping or restarting it closes those servers and the Linux programs on them. Each user gets a display of their own (the first user `:0`, the next `:1`, and so on), so several users' servers run side by side; for now only display `:0` can be reached from guests. |
 
 ### Command line
 

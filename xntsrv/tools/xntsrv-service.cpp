@@ -41,6 +41,7 @@
 #define FD_SETSIZE 128
 #include "../common/xntsrv-common.h"
 #include "../common/installed-processes.h"
+#include "../common/displays.h"
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -544,6 +545,7 @@ struct SessionServer {
 };
 
 static CRITICAL_SECTION g_sessionsLock;
+static CRITICAL_SECTION g_displaysLock; /* around giving users their displays */
 static std::map<DWORD, SessionServer *> g_sessions;
 static LONG g_supervisors;   /* supervisor threads still running */
 static HANDLE g_noSupervisors; /* set when that count is zero */
@@ -577,6 +579,19 @@ static HANDLE StartLauncher(DWORD session, HANDLE *launcher)
     std::wstring dir = xnt::ProgramDir();
     std::wstring exe = dir + L"\\xntsrvw.exe";
     std::wstring command = L"\"" + exe + L"\" --no-tray --wait";
+
+    /* Each user has a display of their own, so that several users' servers
+     * can run at once.  Without one (the registry refused, or all are taken)
+     * the launcher falls back to its default, display 0. */
+    std::wstring sid = xnt::TokenUserSid(token);
+    EnterCriticalSection(&g_displaysLock);
+    int display = xnt::AssignUserDisplay(sid);
+    LeaveCriticalSection(&g_displaysLock);
+    if (display >= 0)
+        command += L" --display=" + std::to_wstring(display);
+    else
+        Log(L"session " + std::to_wstring(session) + L": no display could be given to " +
+            (sid.empty() ? std::wstring(L"its user") : sid) + L"; using the default");
     wchar_t desktop[] = L"winsta0\\default";
     STARTUPINFOW si = {};
     PROCESS_INFORMATION pi = {};
@@ -603,7 +618,8 @@ static HANDLE StartLauncher(DWORD session, HANDLE *launcher)
         if (AssignProcessToJobObject(job, pi.hProcess)) {
             ResumeThread(pi.hThread);
             *launcher = pi.hProcess;
-            Log(L"session " + std::to_wstring(session) + L": started " + exe);
+            Log(L"session " + std::to_wstring(session) + L": started " + exe +
+                (display >= 0 ? L" for display :" + std::to_wstring(display) : std::wstring()));
         } else {
             Log(L"session " + std::to_wstring(session) + L": cannot put the server in a job (error " +
                 std::to_wstring(GetLastError()) + L")");
@@ -722,6 +738,7 @@ static DWORD WINAPI EndServerInSession(LPVOID param)
 static void ServeSession()
 {
     InitializeCriticalSection(&g_sessionsLock);
+    InitializeCriticalSection(&g_displaysLock);
     g_noSupervisors = CreateEventW(NULL, TRUE, TRUE, NULL);
 
     /* Users who are already logged in.  Later logins and logoffs arrive

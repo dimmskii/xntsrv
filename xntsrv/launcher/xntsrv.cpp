@@ -8,6 +8,8 @@
  * SPDX-License-Identifier: MIT
  */
 #include "../common/xntsrv-common.h"
+#include "../common/displays.h"
+#include "../common/installed-processes.h"
 
 #include <winsock2.h>
 #include <iphlpapi.h>
@@ -27,7 +29,8 @@ static const wchar_t kHelp[] =
     L"Usage: xntsrv [OPTION]... [-- SERVER-ARGS...]\n"
     L"Start the XNTsrv X server.\n"
     L"\n"
-    L"  -d, --display=N         display number (default 0)\n"
+    L"  -d, --display=N         display number (default: the one the XNTsrv Session\n"
+    L"                          service gave this user, else 0)\n"
     L"  -m, --mode=MODE         multiwindow (default) | desktop | fullscreen\n"
     L"      --no-auth           disable X authentication (server's -ac)\n"
     L"      --no-clipboard      disable clipboard sharing\n"
@@ -50,6 +53,7 @@ static const wchar_t kHelp[] =
 
 struct Options {
     unsigned display = 0;
+    bool displayGiven = false;
     wstring mode = L"multiwindow";
     bool auth = true;
     bool clipboard = true;
@@ -188,6 +192,7 @@ static ParseResult Apply(const OptSpec &spec, const wstring &value, Options *o)
     if (name == L"display") {
         if (!ParseUnsigned(value, 59535, &o->display))
             goto bad;
+        o->displayGiven = true;
     } else if (name == L"mode") {
         if (value != L"multiwindow" && value != L"desktop" && value != L"fullscreen")
             goto bad;
@@ -456,7 +461,7 @@ static AudioPlan PlanAudio(const Options &o)
     wstring exe = AudioDir() + L"\\bin\\pulseaudio.exe";
     wstring data = UserDataDir();
 
-    if (!o.audio || !FileExists(exe) || data.empty() || PortListening(xnt::kAudioPort))
+    if (!o.audio || !FileExists(exe) || data.empty() || PortListening(xnt::AudioPort(o.display)))
         return p;
 
     p.exe = exe;
@@ -478,7 +483,7 @@ static AudioPlan PlanAudio(const Options &o)
                L"load-module module-always-sink\n"
                L"load-module module-suspend-on-idle timeout=10\n"
                L"load-module module-native-protocol-tcp listen=127.0.0.1 port=" +
-               std::to_wstring(xnt::kAudioPort) + L" auth-anonymous=0 auth-cookie=" + ModArg(p.cookiePath) + L"\n";
+               std::to_wstring(xnt::AudioPort(o.display)) + L" auth-anonymous=0 auth-cookie=" + ModArg(p.cookiePath) + L"\n";
 
     std::vector<wstring> args = {
         L"-n",                                /* none of the default modules: only the script's */
@@ -558,6 +563,22 @@ static bool StartAudio(const AudioPlan &p, HANDLE job)
 
 /* ---- main -------------------------------------------------------------- */
 
+/* True if an XNTsrv server from this installation runs in this program's own
+ * session. */
+static bool ServerInThisSession()
+{
+    DWORD mine = 0;
+    if (!ProcessIdToSessionId(GetCurrentProcessId(), &mine))
+        return false;
+    bool found = false;
+    xnt::ForEachInstalledProcess({ L"xntsrv-server.exe" }, 0, [&](const PROCESSENTRY32W &entry, HANDLE) {
+        DWORD in = 0;
+        found = ProcessIdToSessionId(entry.th32ProcessID, &in) && in == mine;
+        return !found;
+    });
+    return found;
+}
+
 static std::vector<wstring> BuildServerArgs(const Options &o, const wstring &authFile)
 {
     std::vector<wstring> a;
@@ -605,6 +626,28 @@ static int Run(int argc, wchar_t **argv)
         return 2;
     default:
         break;
+    }
+
+    /* Unless told otherwise, use the display the Session service gave this
+     * user, so that a server started from the Start menu is the same one the
+     * service would start. */
+    if (!o.displayGiven) {
+        int display = xnt::UserDisplay(xnt::CurrentUserSid());
+        if (display >= 0)
+            o.display = (unsigned)display;
+    }
+
+    /* Only one server per display.  If this session already has it (the
+     * Session service started it, say), there is nothing to do; a second one
+     * would only fail, and overwrite the running one's log on the way. */
+    if (!o.dryRun && PortListening(xnt::XPort(o.display))) {
+        if (ServerInThisSession()) {
+            Out(L"xntsrv: display :" + std::to_wstring(o.display) + L" is already running in this session\n");
+            return 0;
+        }
+        Err(L"display :" + std::to_wstring(o.display) + L" is in use: something else listens on port " +
+            std::to_wstring(xnt::XPort(o.display)) + L" (another user's XNTsrv, or another X server)");
+        return 1;
     }
 
     wstring authFile;

@@ -149,6 +149,24 @@ function WaitFor([scriptblock] $condition, [int] $seconds) {
 function ServerIds { @(Get-Process xntsrv-server -ErrorAction SilentlyContinue | ForEach-Object { $_.Id }) }
 if ($byService) {
     $first = Get-Process xntsrv-server | Select-Object -First 1
+
+    # It gave the user a display of their own, kept under their SID; the only
+    # user here gets the first one.
+    $owner = (Get-CimInstance Win32_Process -Filter "ProcessId=$($first.Id)" | Invoke-CimMethod -MethodName GetOwnerSid).Sid
+    $given = (Get-ItemProperty 'HKLM:\SOFTWARE\XNTsrv\Displays' -ErrorAction SilentlyContinue).$owner
+    Check "the Session service gave the logged-in user a display (:$given)" ($given -eq 0)
+
+    # Starting XNTsrv again in the same session (the Start menu, say) finds
+    # the display already served there and leaves it be.
+    if ((Get-Process -Id $PID).SessionId -eq $first.SessionId) {
+        & "$dir\xntsrv.exe"
+        $again = $LASTEXITCODE
+        Start-Sleep -Seconds 5
+        Check 'a second start in the same session exits 0 and adds no server' ($again -eq 0 -and (ServerIds).Count -eq 1 -and (ServerIds)[0] -eq $first.Id)
+    } else {
+        Write-Output 'skipped the second-start check: the server runs in another session than this test'
+    }
+
     Stop-Process -Id $first.Id -Force
     Check 'the Session service starts the server again after it ends' (WaitFor { (ServerIds).Count -eq 1 -and (ServerIds)[0] -ne $first.Id } 30)
 
