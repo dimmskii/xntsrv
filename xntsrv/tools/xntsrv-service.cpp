@@ -150,6 +150,7 @@ struct Listener {
     SOCKET socket;
     const xnt::Channel *channel;
     std::wstring owner; /* WSL: the SID of the user whose VM it listens on */
+    unsigned display;   /* without a router: the display its connections go to */
 };
 
 struct Accepted {
@@ -195,8 +196,8 @@ static DWORD WINAPI Connection(LPVOID param)
 }
 
 /* Accept on the given listeners for a few seconds, handing each connection to
- * its own thread, relayed to the display `route` picks for it (display 0
- * without a router).  Returns false if a listener failed and should be
+ * its own thread, relayed to the display `route` picks for it (without a
+ * router, the listener's own display).  Returns false if a listener failed and should be
  * rebuilt. */
 static bool AcceptFor(const std::vector<Listener> &listeners, DWORD milliseconds, const Router &route = nullptr)
 {
@@ -216,7 +217,7 @@ static bool AcceptFor(const std::vector<Listener> &listeners, DWORD milliseconds
             SOCKET client = accept(l.socket, NULL, NULL);
             if (client == INVALID_SOCKET)
                 return false;
-            int display = route ? route(l) : 0;
+            int display = route ? route(l) : (int)l.display;
             if (display < 0) {
                 closesocket(client);
                 continue;
@@ -402,7 +403,7 @@ static void ServeWsl()
             for (const xnt::Channel &channel : xnt::kChannels) {
                 SOCKET s = ListenOnVm(vm.first, channel.vsockPort);
                 if (s != INVALID_SOCKET)
-                    entry.listeners.push_back({ s, &channel, entry.owner });
+                    entry.listeners.push_back({ s, &channel, entry.owner, 0 });
                 else
                     Log(std::wstring(L"cannot listen for ") + channel.name + L" on Hyper-V socket port " +
                         std::to_wstring(channel.vsockPort) + L" of " + vm.first + L" (error " +
@@ -500,7 +501,7 @@ static void ServeVmware()
                 for (const xnt::Channel &channel : xnt::kChannels) {
                     SOCKET s = ListenOnVmci(family, channel.vsockPort);
                     if (s != INVALID_SOCKET)
-                        listeners.push_back({ s, &channel, L"" });
+                        listeners.push_back({ s, &channel, L"", 0 });
                 }
         }
         if (listeners.empty()) {
@@ -552,13 +553,51 @@ static bool Listed(const std::vector<std::wstring> &filter, const std::wstring &
     return false;
 }
 
-/* Bring `listeners` in line with the addresses this computer has right now. */
+/* The displays the TCP service serves: :0, and every display given to a
+ * user.  A guest picks its user's with DISPLAY=host:N. */
+static std::vector<unsigned> TcpDisplays()
+{
+    std::vector<bool> given(xnt::kMaxDisplay + 1, false);
+    given[0] = true;
+    HKEY key = NULL;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, xnt::kDisplaysKey, 0, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &key) ==
+        ERROR_SUCCESS) {
+        for (DWORD i = 0;; i++) {
+            wchar_t name[256];
+            DWORD nameLen = ARRAYSIZE(name), type = 0, value = 0, size = sizeof value;
+            LONG rc = RegEnumValueW(key, i, name, &nameLen, NULL, &type, (BYTE *)&value, &size);
+            if (rc == ERROR_NO_MORE_ITEMS)
+                break;
+            if (rc == ERROR_SUCCESS && type == REG_DWORD && value <= xnt::kMaxDisplay)
+                given[value] = true;
+        }
+        RegCloseKey(key);
+    }
+    std::vector<unsigned> displays;
+    for (unsigned n = 0; n <= xnt::kMaxDisplay; n++)
+        if (given[n])
+            displays.push_back(n);
+    return displays;
+}
+
+/* Bring `listeners` in line with the addresses this computer has right now,
+ * and the displays users have been given. */
 static void SyncTcpListeners(std::vector<TcpListener> *listeners)
 {
     std::vector<std::wstring> filter = ReadListenFilter();
+    std::vector<unsigned> displays = TcpDisplays();
     std::vector<const xnt::Channel *> channels = { &xnt::kXChannel };
     if (TcpCarriesAudio())
         channels.push_back(&xnt::kAudioChannel);
+    /* What each address gets: every channel, for every display. */
+    struct TcpTarget {
+        const xnt::Channel *channel;
+        unsigned display;
+    };
+    std::vector<TcpTarget> targets;
+    for (const xnt::Channel *channel : channels)
+        for (unsigned display : displays)
+            targets.push_back({ channel, display });
     std::vector<std::wstring> present;
     ULONG size = 64 * 1024;
     std::vector<BYTE> buf(size);
@@ -597,9 +636,11 @@ static void SyncTcpListeners(std::vector<TcpListener> *listeners)
             if (!filter.empty() && !Listed(filter, text) && !Listed(filter, a->FriendlyName))
                 continue;
 
-            for (const xnt::Channel *channel : channels) {
-                /* One listener per address and channel, keyed by both. */
-                std::wstring key = std::wstring(text) + L" " + channel->name;
+            for (const TcpTarget &target : targets) {
+                const xnt::Channel *channel = target.channel;
+                unsigned display = target.display;
+                /* One listener per address, channel and display, keyed by all three. */
+                std::wstring key = std::wstring(text) + L" " + channel->name + L" :" + std::to_wstring(display);
                 present.push_back(key);
                 if (listeners->size() >= FD_SETSIZE - 1)
                     continue;
@@ -610,7 +651,7 @@ static void SyncTcpListeners(std::vector<TcpListener> *listeners)
                 if (have)
                     continue;
 
-                u_short port = htons((u_short)channel->localPort);
+                u_short port = htons((u_short)(channel->localPort + display));
                 if (addr.ss_family == AF_INET)
                     ((sockaddr_in *)&addr)->sin_port = port;
                 else
@@ -627,7 +668,7 @@ static void SyncTcpListeners(std::vector<TcpListener> *listeners)
                 if (addr.ss_family == AF_INET6)
                     setsockopt(s, IPPROTO_IPV6, IPV6_V6ONLY, (const char *)&on, sizeof on);
                 if (bind(s, (sockaddr *)&addr, len) == 0 && listen(s, SOMAXCONN) == 0)
-                    listeners->push_back({ key, { s, channel, L"" } });
+                    listeners->push_back({ key, { s, channel, L"", display } });
                 else
                     closesocket(s);
             }
