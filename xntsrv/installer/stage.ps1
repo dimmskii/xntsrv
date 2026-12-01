@@ -101,7 +101,7 @@ if ($AudioPackage) {
     $zip = (Resolve-Path $AudioPackage).Path
     $audioOrigin = @"
 audio\ (when installed) is PulseAudio 15.0, built from the recipe and patches
-in xntsrv/audio in the repository above, at commit $AudioCommit: upstream
+in xntsrv/audio in the repository above, at commit ${AudioCommit}: upstream
 PulseAudio at the commit named there, with those patches applied.
 "@
     Write-Output "Audio: built from xntsrv/audio ($AudioCommit)"
