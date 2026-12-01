@@ -65,6 +65,35 @@ inline int UserDisplay(const std::wstring &sid)
     return value <= kMaxDisplay ? (int)value : -1;
 }
 
+/* True if some user other than `sid` was given `display`. */
+inline bool DisplayHeldByOther(unsigned display, const std::wstring &sid)
+{
+    HKEY key = NULL;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kDisplaysKey, 0, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &key) != ERROR_SUCCESS)
+        return false;
+    bool held = false;
+    for (DWORD i = 0; !held; i++) {
+        wchar_t name[256];
+        DWORD nameLen = ARRAYSIZE(name), type = 0, value = 0, size = sizeof value;
+        LONG rc = RegEnumValueW(key, i, name, &nameLen, NULL, &type, (BYTE *)&value, &size);
+        if (rc == ERROR_NO_MORE_ITEMS)
+            break;
+        held = rc == ERROR_SUCCESS && type == REG_DWORD && value == display && _wcsicmp(name, sid.c_str()) != 0;
+    }
+    RegCloseKey(key);
+    return held;
+}
+
+/* The display to send a user's guests to: the one they were given, else :0,
+ * the launcher's default, unless :0 belongs to someone else.  -1 if none. */
+inline int DisplayForUser(const std::wstring &sid)
+{
+    int display = UserDisplay(sid);
+    if (display >= 0)
+        return display;
+    return DisplayHeldByOther(0, sid) ? -1 : 0;
+}
+
 /* The user's display: the one they have, or else the lowest one nobody has,
  * which is then theirs.  Needs write access to the key (the Session service
  * has it); callers that may run at once must hold a lock around it.  Returns
