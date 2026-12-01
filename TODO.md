@@ -1,6 +1,6 @@
 # XNTsrv to-do
 
-Status as of 2026-11-17. See `.github/README.md` for what XNTsrv is and how the pieces fit together.
+Status as of 2026-12-01. See `.github/README.md` for what XNTsrv is and how the pieces fit together.
 
 `master` is protected from here on: each piece of work below goes on its own branch and arrives by pull request. The next ones dig into the server itself (items 3, 4, 5 and 13.6), and the performance tests on WSL (item 15).
 
@@ -36,7 +36,7 @@ In intended order.
 9. **Group Policy templates** (ADMX).
 10. **XNTsrv VMware service.** Written: the service listens on the VMware (VMCI) socket, and `xntsrv-install.sh` accepts VMware guests. The bridge needs no VMware mode, since Linux reaches VMCI as the same vsock address it uses under WSL; its mappings can be overridden in `/etc/xntsrv/bridge.conf`. Tried on the maintainer's VMware machine (Ubuntu 24.04 guest): the guest's direct connection fails with `EINVAL`, and the kernel logs `Could not attach to queue pair with -10`, so that guest uses the XNTsrv TCP service over the host-only network instead. Still to do: find out why the VMCI connection is refused, and get the authentication cookies into the guest automatically instead of by copying them to `/etc/xntsrv/Xauthority` and `/etc/xntsrv/pulse-cookie`.
 11. **XNTsrv Session service and per-user displays.** The service runs the server for each logged-in user, as that user and not elevated, and owns it (see the branch below). Still to do: a display per user (today every server wants `:0`, so a second logged-in user's server fails to start), and routing each user's connections to their own display.
-    - Branch `session-manager`: the Session service owns the servers it starts, one job object per login session, so stopping or restarting the service ends them, and so does logging off. It starts them without a tray icon and restarts them when they exit. Restart limits wait for Event Log output (item 7), which comes next.
+    - ~~The Session service owns the servers it starts.~~ Done (PR #4): one job object per login session, so stopping or restarting the service ends them, and so does logging off. It starts them without a tray icon and restarts them when they exit, after 2 s, doubling while they keep failing within 10 s, up to a minute. Checked by hand on the WSL laptop (2026-12-01): start at logon, restart after a kill, the backoff, service stop and start, logoff and logon, and `wsl --shutdown` with the server running. Not checked: two users logged in at once. Restart limits wait for Event Log output (item 7), which comes next.
     - To consider: Windows 10's per-user services (`SERVICE_USER_OWN_PROCESS`), the ones listed as `Name_1a2b3c` with a hex suffix, one instance per logged-in user, started at logon and stopped at logoff by Windows itself. They might replace the job bookkeeping. Find out first whether such an instance runs in the user's interactive session (the X server needs the desktop), how its instances can be stopped and disabled, and whether third-party services are supported, since Microsoft documents them mostly for administrators to turn off.
 12. **Releases.** Tagged, immutable GitHub releases instead of CI artifacts; code signing once there is a certificate.
 13. **Follow the Windows appearance.** Make X programs match the user's Windows settings, and follow changes to them. A per-user helper, started with the server, pushes settings to clients over X's own channels (XSETTINGS and the root window's resources), so it works for every kind of guest with nothing installed in it; files are used only where a program has to read them itself. Only the classic settings are read (colours, fonts, metrics, cursors), plus display scale and the light/dark switch; Aero effects are not. Uses Windows' built-in imaging, no bundled image library. In order:
@@ -78,5 +78,5 @@ In intended order.
 
 ## Tests still to run by hand
 
-- Restart WSL (`wsl --shutdown`) with the server left running, and check clients reconnect.
+- Two users logged in at once with the Session service running (the second one's server cannot have `:0`; item 11): check that the service backs off quietly.
 - Switch from the WSL service to the TCP service, including with a VPN kill switch active.
