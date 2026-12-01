@@ -466,14 +466,17 @@ static AudioPlan PlanAudio(const Options &o)
     /* Windows' default playback and recording devices, each on its own so
      * that a computer without a microphone still plays (one module opening
      * both fails when either is missing); a silent output on a computer with
-     * no sound device at all, since the server would not start otherwise; and
-     * the native protocol on loopback only. */
+     * no sound device at all, since the server would not start otherwise;
+     * devices left idle for 10 s suspended, so an idle server is not mixing
+     * silence through Windows' audio engine; and the native protocol on
+     * loopback only. */
     p.script = L"# Written by xntsrv.exe at every start; changes are lost.\n"
                L".nofail\n"
                L"load-module module-waveout sink_name=windows record=0\n"
                L"load-module module-waveout source_name=windows_input playback=0\n"
                L".fail\n"
                L"load-module module-always-sink\n"
+               L"load-module module-suspend-on-idle timeout=10\n"
                L"load-module module-native-protocol-tcp listen=127.0.0.1 port=" +
                std::to_wstring(xnt::kAudioPort) + L" auth-anonymous=0 auth-cookie=" + ModArg(p.cookiePath) + L"\n";
 
