@@ -10,7 +10,7 @@ on:
 
 permissions:
   contents: read
-  actions: read   # to fetch the server package built by the server workflow
+  actions: read   # to fetch the server and audio packages built by their workflows
 
 jobs:
   # The installer carries the Linux-side forwarder, so build it first.
@@ -104,10 +104,36 @@ jobs:
           }
           exit 0
 
+      # PulseAudio likewise comes from the audio workflow.  Without a package,
+      # stage.ps1 falls back to the pulseaudio-win32 release.
+      - name: Fetch the audio package
+        id: audio
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: |
+          $run = gh run list --repo $env:GITHUB_REPOSITORY --workflow audio --branch $env:BRANCH --status success --limit 1 --json databaseId,headSha | ConvertFrom-Json
+          if (-not $run -and $env:BRANCH -ne 'master') {
+            $run = gh run list --repo $env:GITHUB_REPOSITORY --workflow audio --branch master --status success --limit 1 --json databaseId,headSha | ConvertFrom-Json
+          }
+          if ($run) {
+            Write-Output "audio package from run $($run[0].databaseId), commit $($run[0].headSha)"
+            gh run download $run[0].databaseId --repo $env:GITHUB_REPOSITORY -n audio-package -D build/audio-package
+            $package = Get-Item build/audio-package/pulseaudio.zip -ErrorAction SilentlyContinue
+          }
+          if ($package) {
+            "package=$($package.FullName)" >> $env:GITHUB_OUTPUT
+            "commit=$($run[0].headSha)" >> $env:GITHUB_OUTPUT
+          } else {
+            Write-Output "::warning::No audio package from the audio workflow; using the pulseaudio-win32 release"
+          }
+          exit 0
+
       - name: Stage installer contents
         run: >
           xntsrv/installer/stage.ps1 -BinDir build/bin/Release -Bridge build/bridge/xntsrv-bridge -OutDir build/stage
           -ServerPackage "${{ steps.server.outputs.package }}" -ServerCommit "${{ steps.server.outputs.commit }}"
+          -AudioPackage "${{ steps.audio.outputs.package }}" -AudioCommit "${{ steps.audio.outputs.commit }}"
 
       - name: Build installer
         run: |

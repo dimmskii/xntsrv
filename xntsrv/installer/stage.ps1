@@ -1,7 +1,11 @@
 # Assembles the folders the installer packages, one per component:
 #
 #   core\    the X server, the XNTsrv programs and the GTK themes
-#   audio\   PulseAudio, started with the X server (installed as audio\)
+#   audio\   PulseAudio, started with the X server (installed as audio\): the
+#            build made by the audio workflow from xntsrv/audio
+#            (-AudioPackage), or, when there is none, the pulseaudio-win32
+#            release it is based on, downloaded at a pinned version and
+#            verified
 #   guest\   the Linux-side bridge (installed as guest\)
 #
 # The X server comes as an installer made by upstream's own NSIS script:
@@ -16,7 +20,9 @@ param(
     [Parameter(Mandatory)] [string] $Bridge,   # the built Linux xntsrv-bridge binary
     [Parameter(Mandatory)] [string] $OutDir,   # folder to create
     [string] $ServerPackage = '',              # installer built by the server workflow
-    [string] $ServerCommit = ''                # the commit that installer was built from
+    [string] $ServerCommit = '',               # the commit that installer was built from
+    [string] $AudioPackage = '',               # pulseaudio.zip built by the audio workflow
+    [string] $AudioCommit = ''                 # the commit that package was built from
 )
 $ErrorActionPreference = 'Stop'
 
@@ -24,7 +30,8 @@ $UpstreamVersion = '21.1.16.1'
 $UpstreamUrl = "https://github.com/marchaesen/vcxsrv/releases/download/$UpstreamVersion/vcxsrv-64.$UpstreamVersion.installer.exe"
 $UpstreamSha256 = 'df7fed8f49665d0592528ab6be9d07111ea73c6848283d128b77690e05b8f90b'
 
-# PulseAudio for Windows, built by the pulseaudio-win32 project.
+# PulseAudio for Windows as built by the pulseaudio-win32 project, used only
+# when there is no package from the audio workflow.
 $AudioRelease = 'v5'
 $AudioUrl = "https://github.com/pgaskin/pulseaudio-win32/releases/download/$AudioRelease/pulseaudio.zip"
 $AudioSha256 = '13b54a7fd79e96b06bcaba4443bdafd6a5093cf0354e9cf7fdcf765c6c7aa946'
@@ -90,13 +97,29 @@ Copy-Item $Bridge (Join-Path $Root 'guest\xntsrv-bridge')
 
 # The audio server: only its programs and modules.  XNTsrv's launcher gives
 # it its whole configuration, so the sample configuration is left out.
-$zip = Join-Path ([IO.Path]::GetTempPath()) "pulseaudio-win32-$AudioRelease.zip"
-Invoke-WebRequest -Uri $AudioUrl -OutFile $zip
-$actual = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower()
-if ($actual -ne $AudioSha256) {
-    throw "PulseAudio download checksum mismatch: got $actual, expected $AudioSha256"
+if ($AudioPackage) {
+    $zip = (Resolve-Path $AudioPackage).Path
+    $audioOrigin = @"
+audio\ (when installed) is PulseAudio 15.0, built from the recipe and patches
+in xntsrv/audio in the repository above, at commit ${AudioCommit}: upstream
+PulseAudio at the commit named there, with those patches applied.
+"@
+    Write-Output "Audio: built from xntsrv/audio ($AudioCommit)"
+} else {
+    $zip = Join-Path ([IO.Path]::GetTempPath()) "pulseaudio-win32-$AudioRelease.zip"
+    Invoke-WebRequest -Uri $AudioUrl -OutFile $zip
+    $actual = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower()
+    if ($actual -ne $AudioSha256) {
+        throw "PulseAudio download checksum mismatch: got $actual, expected $AudioSha256"
+    }
+    $audioOrigin = @"
+audio\ (when installed) is PulseAudio 15.0 as built for Windows by the
+pulseaudio-win32 project, release $AudioRelease, unmodified:
+  $AudioUrl
+"@
+    Write-Output "Audio: pulseaudio-win32 $AudioRelease"
 }
-$unpacked = Join-Path ([IO.Path]::GetTempPath()) "pulseaudio-win32-$AudioRelease"
+$unpacked = Join-Path ([IO.Path]::GetTempPath()) "xntsrv-audio-unpacked"
 if (Test-Path $unpacked) { Remove-Item -Recurse -Force $unpacked }
 Expand-Archive -Path $zip -DestinationPath $unpacked
 New-Item -ItemType Directory -Force (Join-Path $Root 'audio') | Out-Null
@@ -114,12 +137,11 @@ licences.
 The xntsrv*.exe programs and guest\xntsrv-bridge are part of XNTsrv and are
 MIT licensed. Their source code is in the repository above.
 
-audio\ (when installed) is PulseAudio 15.0 as built for Windows by the
-pulseaudio-win32 project, release $AudioRelease, unmodified:
-  $AudioUrl
+$audioOrigin
 PulseAudio is licensed under the GNU LGPL version 2.1 or later; its source
-code is at https://gitlab.freedesktop.org/pulseaudio/pulseaudio (tag v15.0),
-and the build recipe at https://github.com/pgaskin/pulseaudio-win32. The
+code is at https://gitlab.freedesktop.org/pulseaudio/pulseaudio (tag v15.0).
+The Windows build recipe is based on pulseaudio-win32's
+(https://github.com/pgaskin/pulseaudio-win32, MIT licence). The
 libraries it comes with keep their own licences (LGPL, BSD and MIT family).
 "@ | Set-Content -Encoding utf8 (Join-Path $OutDir 'NOTICE.txt')
 
