@@ -69,7 +69,7 @@ expect(0 "ElementName +REG_SZ +XNTsrv audio" reg query "${HV_AUDIO}")
 expect(0 "xntsrv\\.exe" reg query "${APP}" /ve)
 expect(0 "InstallDir" reg query "HKLM\\SOFTWARE\\XNTsrv")
 expect(0 "Block.*xntsrv-server.exe|xntsrv-server.exe.*Block" ${FW} verbose)
-expect(0 "LocalSubnet.*6000,4713.*Allow" ${FW_TCP} verbose)
+expect(0 "LocalSubnet.*(6000-6063,4713-4776|4713-4776,6000-6063).*Allow" ${FW_TCP} verbose)
 
 # The VMware service on a machine without VMware starts, idles and stops.
 foreach(svc VMware)

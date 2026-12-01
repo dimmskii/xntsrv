@@ -41,6 +41,7 @@
 #define FD_SETSIZE 128
 #include "../common/xntsrv-common.h"
 #include "../common/installed-processes.h"
+#include "../common/displays.h"
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -48,8 +49,11 @@
 #include <objbase.h>
 #include <userenv.h>
 #include <wtsapi32.h>
+#include <winternl.h>
 
+#include <functional>
 #include <map>
+#include <set>
 #include <vector>
 
 #ifndef AF_HYPERV
@@ -145,12 +149,19 @@ static void SendAtOnce(SOCKET s)
 struct Listener {
     SOCKET socket;
     const xnt::Channel *channel;
+    std::wstring owner; /* WSL: the SID of the user whose VM it listens on */
+    unsigned display;   /* without a router: the display its connections go to */
 };
 
 struct Accepted {
     SOCKET client;
     const xnt::Channel *channel;
+    unsigned port; /* on 127.0.0.1: the channel's, for the display it is routed to */
 };
+
+/* Which display a connection accepted on `listener` goes to, or -1 to refuse
+ * it.  The router logs why it refuses. */
+typedef std::function<int(const Listener &listener)> Router;
 
 /* Thread: connect an accepted client to its channel's local port and relay. */
 static DWORD WINAPI Connection(LPVOID param)
@@ -158,14 +169,15 @@ static DWORD WINAPI Connection(LPVOID param)
     Accepted *accepted = (Accepted *)param;
     SOCKET client = accepted->client;
     const xnt::Channel &channel = *accepted->channel;
+    unsigned port = accepted->port;
     delete accepted;
     SendAtOnce(client);
 
     sockaddr_in addr = {};
     addr.sin_family = AF_INET;
-    addr.sin_port = htons((u_short)channel.localPort);
+    addr.sin_port = htons((u_short)port);
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    std::wstring where = std::wstring(channel.name) + L" (127.0.0.1:" + std::to_wstring(channel.localPort) + L")";
+    std::wstring where = std::wstring(channel.name) + L" (127.0.0.1:" + std::to_wstring(port) + L")";
 
     SOCKET server = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (server != INVALID_SOCKET && connect(server, (sockaddr *)&addr, sizeof addr) == 0) {
@@ -184,8 +196,10 @@ static DWORD WINAPI Connection(LPVOID param)
 }
 
 /* Accept on the given listeners for a few seconds, handing each connection to
- * its own thread.  Returns false if a listener failed and should be rebuilt. */
-static bool AcceptFor(const std::vector<Listener> &listeners, DWORD milliseconds)
+ * its own thread, relayed to the display `route` picks for it (without a
+ * router, the listener's own display).  Returns false if a listener failed and should be
+ * rebuilt. */
+static bool AcceptFor(const std::vector<Listener> &listeners, DWORD milliseconds, const Router &route = nullptr)
 {
     ULONGLONG until = GetTickCount64() + milliseconds;
 
@@ -203,7 +217,12 @@ static bool AcceptFor(const std::vector<Listener> &listeners, DWORD milliseconds
             SOCKET client = accept(l.socket, NULL, NULL);
             if (client == INVALID_SOCKET)
                 return false;
-            Accepted *accepted = new Accepted{ client, l.channel };
+            int display = route ? route(l) : (int)l.display;
+            if (display < 0) {
+                closesocket(client);
+                continue;
+            }
+            Accepted *accepted = new Accepted{ client, l.channel, l.channel->localPort + (unsigned)display };
             HANDLE thread = CreateThread(NULL, 0, Connection, accepted, 0, NULL);
             if (thread) {
                 CloseHandle(thread);
@@ -224,6 +243,95 @@ static void CloseAll(std::vector<Listener> *listeners)
 }
 
 /* ---- wsl mode ---------------------------------------------------------- */
+
+/* Each Windows user has a WSL VM of their own, and a VM's connections only
+ * reach listeners bound to that VM.  WSL's wslhost.exe and wslrelay.exe run
+ * as the VM's user and name it on their command lines (--vm-id {...}), so the
+ * service watches for them, listens on each VM it finds, and sends that VM's
+ * connections to its user's display.  A standard user can find neither
+ * another user's VM ID nor its listeners, so cannot take their connections. */
+
+/* A process's command line (Windows 8.1 and later), or empty. */
+static std::wstring ProcessCommandLine(HANDLE process)
+{
+    typedef NTSTATUS(NTAPI * QueryFn)(HANDLE, ULONG, PVOID, ULONG, PULONG);
+    static QueryFn query = (QueryFn)(void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationProcess");
+    const ULONG kProcessCommandLineInformation = 60;
+    ULONG size = 0;
+
+    if (!query)
+        return L"";
+    query(process, kProcessCommandLineInformation, NULL, 0, &size);
+    if (!size)
+        return L"";
+    std::vector<BYTE> buf(size);
+    if (query(process, kProcessCommandLineInformation, buf.data(), size, &size) < 0)
+        return L"";
+    const UNICODE_STRING *text = (const UNICODE_STRING *)buf.data();
+    return std::wstring(text->Buffer, text->Length / sizeof(wchar_t));
+}
+
+static std::wstring Lower(std::wstring s)
+{
+    CharLowerBuffW(&s[0], (DWORD)s.size());
+    return s;
+}
+
+/* True if `path` is WSL's own program: in WSL's folder under Program Files,
+ * or in System32 for the WSL that comes with Windows.  Users cannot put
+ * programs there, so a look-alike started from elsewhere is not believed. */
+static bool IsWslProgram(const std::wstring &path)
+{
+    wchar_t buf[MAX_PATH];
+    std::wstring p = Lower(path);
+    for (const wchar_t *dir : { L"%ProgramFiles%\\WSL\\", L"%SystemRoot%\\System32\\" }) {
+        DWORD n = ExpandEnvironmentStringsW(dir, buf, ARRAYSIZE(buf));
+        if (n && n <= ARRAYSIZE(buf)) {
+            std::wstring d = Lower(buf);
+            if (p.compare(0, d.size(), d) == 0 && p.find(L'\\', d.size()) == std::wstring::npos)
+                return true;
+        }
+    }
+    return false;
+}
+
+/* The WSL VMs running now, each with the SIDs of the users whose WSL
+ * programs name it (one, unless something is wrong). */
+static std::map<std::wstring, std::set<std::wstring>> RunningWslVms()
+{
+    std::map<std::wstring, std::set<std::wstring>> vms;
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    PROCESSENTRY32W entry = {};
+    entry.dwSize = sizeof entry;
+
+    for (BOOL more = snapshot != INVALID_HANDLE_VALUE && Process32FirstW(snapshot, &entry); more;
+         more = Process32NextW(snapshot, &entry)) {
+        if (_wcsicmp(entry.szExeFile, L"wslhost.exe") != 0 && _wcsicmp(entry.szExeFile, L"wslrelay.exe") != 0)
+            continue;
+        HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, entry.th32ProcessID);
+        if (!process)
+            continue;
+        wchar_t path[MAX_PATH * 2];
+        DWORD len = ARRAYSIZE(path);
+        HANDLE token = NULL;
+        if (QueryFullProcessImageNameW(process, 0, path, &len) && IsWslProgram(std::wstring(path, len))) {
+            std::wstring line = Lower(ProcessCommandLine(process));
+            size_t at = line.find(L"--vm-id {");
+            if (at != std::wstring::npos && at + 9 + 37 <= line.size() && line[at + 9 + 36] == L'}' &&
+                OpenProcessToken(process, TOKEN_QUERY, &token)) {
+                std::wstring vm = line.substr(at + 8, 38); /* {........-....-....-....-............} */
+                std::wstring sid = xnt::TokenUserSid(token);
+                if (xnt::IsGuid(vm) && !sid.empty())
+                    vms[vm].insert(sid);
+                CloseHandle(token);
+            }
+        }
+        CloseHandle(process);
+    }
+    if (snapshot != INVALID_HANDLE_VALUE)
+        CloseHandle(snapshot);
+    return vms;
+}
 
 static SOCKET ListenOnVm(const std::wstring &vmId, unsigned vsockPort)
 {
@@ -246,47 +354,81 @@ static SOCKET ListenOnVm(const std::wstring &vmId, unsigned vsockPort)
     return s;
 }
 
-/* Listen on every channel's port of one VM.  A channel that fails is
- * logged and left out; X is the one that matters. */
-static std::vector<Listener> ListenOnVmChannels(const std::wstring &vmId)
+/* Router for the WSL service: the display of the user whose VM it is. */
+static int RouteWsl(const Listener &l)
 {
-    std::vector<Listener> listeners;
-    for (const xnt::Channel &channel : xnt::kChannels) {
-        SOCKET s = ListenOnVm(vmId, channel.vsockPort);
-        if (s != INVALID_SOCKET)
-            listeners.push_back({ s, &channel });
-        else
-            Log(std::wstring(L"cannot listen for ") + channel.name + L" on Hyper-V socket port " +
-                std::to_wstring(channel.vsockPort) + L" of " + vmId);
-    }
-    return listeners;
+    int display = xnt::DisplayForUser(l.owner);
+    if (display < 0)
+        Log(L"connection refused: its user " + l.owner + L" has no display, and :0 is someone else's");
+    else
+        Log(L"connection from user " + l.owner + L"'s WSL goes to display :" + std::to_wstring(display));
+    return display;
 }
 
 static void ServeWsl()
 {
-    std::wstring boundVm;
-    std::vector<Listener> listeners;
+    /* Per VM: its user and the listeners on it. */
+    struct Vm {
+        std::wstring owner;
+        std::vector<Listener> listeners;
+    };
+    std::map<std::wstring, Vm> bound;
 
     while (!Stopping()) {
-        /* The VM's ID changes whenever WSL restarts, so keep checking and
-         * move the listeners when it does. */
-        std::wstring detail;
-        std::wstring vm = xnt::FindWslVmId(&detail);
-        if (vm != boundVm || (listeners.empty() && !vm.empty())) {
-            CloseAll(&listeners);
-            if (!vm.empty())
-                listeners = ListenOnVmChannels(vm);
-            boundVm = listeners.empty() ? L"" : vm;
+        std::map<std::wstring, std::set<std::wstring>> running = RunningWslVms();
+
+        /* VMs that are gone (WSL shut down or restarted), or whose user
+         * changed: stop listening on them. */
+        for (auto it = bound.begin(); it != bound.end();) {
+            auto now = running.find(it->first);
+            if (now == running.end() || now->second.size() != 1 || *now->second.begin() != it->second.owner) {
+                Log(L"WSL VM " + it->first + L" is gone; no longer listening on it");
+                CloseAll(&it->second.listeners);
+                it = bound.erase(it);
+            } else {
+                ++it;
+            }
         }
 
-        if (listeners.empty()) {
+        /* New VMs: listen on every channel's port of each.  A channel that
+         * fails is logged and left out; X is the one that matters. */
+        for (const auto &vm : running) {
+            if (bound.count(vm.first))
+                continue;
+            if (vm.second.size() != 1) {
+                Log(L"WSL VM " + vm.first + L" is named by more than one user's programs; not listening on it");
+                continue;
+            }
+            Vm entry{ *vm.second.begin(), {} };
+            for (const xnt::Channel &channel : xnt::kChannels) {
+                SOCKET s = ListenOnVm(vm.first, channel.vsockPort);
+                if (s != INVALID_SOCKET)
+                    entry.listeners.push_back({ s, &channel, entry.owner, 0 });
+                else
+                    Log(std::wstring(L"cannot listen for ") + channel.name + L" on Hyper-V socket port " +
+                        std::to_wstring(channel.vsockPort) + L" of " + vm.first + L" (error " +
+                        std::to_wstring(WSAGetLastError()) + L")");
+            }
+            if (!entry.listeners.empty()) {
+                Log(L"listening on WSL VM " + vm.first + L" of user " + entry.owner);
+                bound[vm.first] = entry;
+            }
+        }
+
+        std::vector<Listener> all;
+        for (const auto &vm : bound)
+            all.insert(all.end(), vm.second.listeners.begin(), vm.second.listeners.end());
+        if (all.empty()) {
             WaitForSingleObject(g_stop, 3000);
-        } else if (!AcceptFor(listeners, 3000)) {
-            CloseAll(&listeners);
-            boundVm.clear();
+        } else if (!AcceptFor(all, 3000, RouteWsl)) {
+            /* A listener failed: start over on every VM. */
+            for (auto &vm : bound)
+                CloseAll(&vm.second.listeners);
+            bound.clear();
         }
     }
-    CloseAll(&listeners);
+    for (auto &vm : bound)
+        CloseAll(&vm.second.listeners);
 }
 
 /* ---- vmware mode ------------------------------------------------------- */
@@ -359,7 +501,7 @@ static void ServeVmware()
                 for (const xnt::Channel &channel : xnt::kChannels) {
                     SOCKET s = ListenOnVmci(family, channel.vsockPort);
                     if (s != INVALID_SOCKET)
-                        listeners.push_back({ s, &channel });
+                        listeners.push_back({ s, &channel, L"", 0 });
                 }
         }
         if (listeners.empty()) {
@@ -411,13 +553,51 @@ static bool Listed(const std::vector<std::wstring> &filter, const std::wstring &
     return false;
 }
 
-/* Bring `listeners` in line with the addresses this computer has right now. */
+/* The displays the TCP service serves: :0, and every display given to a
+ * user.  A guest picks its user's with DISPLAY=host:N. */
+static std::vector<unsigned> TcpDisplays()
+{
+    std::vector<bool> given(xnt::kMaxDisplay + 1, false);
+    given[0] = true;
+    HKEY key = NULL;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, xnt::kDisplaysKey, 0, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &key) ==
+        ERROR_SUCCESS) {
+        for (DWORD i = 0;; i++) {
+            wchar_t name[256];
+            DWORD nameLen = ARRAYSIZE(name), type = 0, value = 0, size = sizeof value;
+            LONG rc = RegEnumValueW(key, i, name, &nameLen, NULL, &type, (BYTE *)&value, &size);
+            if (rc == ERROR_NO_MORE_ITEMS)
+                break;
+            if (rc == ERROR_SUCCESS && type == REG_DWORD && value <= xnt::kMaxDisplay)
+                given[value] = true;
+        }
+        RegCloseKey(key);
+    }
+    std::vector<unsigned> displays;
+    for (unsigned n = 0; n <= xnt::kMaxDisplay; n++)
+        if (given[n])
+            displays.push_back(n);
+    return displays;
+}
+
+/* Bring `listeners` in line with the addresses this computer has right now,
+ * and the displays users have been given. */
 static void SyncTcpListeners(std::vector<TcpListener> *listeners)
 {
     std::vector<std::wstring> filter = ReadListenFilter();
+    std::vector<unsigned> displays = TcpDisplays();
     std::vector<const xnt::Channel *> channels = { &xnt::kXChannel };
     if (TcpCarriesAudio())
         channels.push_back(&xnt::kAudioChannel);
+    /* What each address gets: every channel, for every display. */
+    struct TcpTarget {
+        const xnt::Channel *channel;
+        unsigned display;
+    };
+    std::vector<TcpTarget> targets;
+    for (const xnt::Channel *channel : channels)
+        for (unsigned display : displays)
+            targets.push_back({ channel, display });
     std::vector<std::wstring> present;
     ULONG size = 64 * 1024;
     std::vector<BYTE> buf(size);
@@ -456,9 +636,11 @@ static void SyncTcpListeners(std::vector<TcpListener> *listeners)
             if (!filter.empty() && !Listed(filter, text) && !Listed(filter, a->FriendlyName))
                 continue;
 
-            for (const xnt::Channel *channel : channels) {
-                /* One listener per address and channel, keyed by both. */
-                std::wstring key = std::wstring(text) + L" " + channel->name;
+            for (const TcpTarget &target : targets) {
+                const xnt::Channel *channel = target.channel;
+                unsigned display = target.display;
+                /* One listener per address, channel and display, keyed by all three. */
+                std::wstring key = std::wstring(text) + L" " + channel->name + L" :" + std::to_wstring(display);
                 present.push_back(key);
                 if (listeners->size() >= FD_SETSIZE - 1)
                     continue;
@@ -469,7 +651,7 @@ static void SyncTcpListeners(std::vector<TcpListener> *listeners)
                 if (have)
                     continue;
 
-                u_short port = htons((u_short)channel->localPort);
+                u_short port = htons((u_short)(channel->localPort + display));
                 if (addr.ss_family == AF_INET)
                     ((sockaddr_in *)&addr)->sin_port = port;
                 else
@@ -486,7 +668,7 @@ static void SyncTcpListeners(std::vector<TcpListener> *listeners)
                 if (addr.ss_family == AF_INET6)
                     setsockopt(s, IPPROTO_IPV6, IPV6_V6ONLY, (const char *)&on, sizeof on);
                 if (bind(s, (sockaddr *)&addr, len) == 0 && listen(s, SOMAXCONN) == 0)
-                    listeners->push_back({ key, { s, channel } });
+                    listeners->push_back({ key, { s, channel, L"", display } });
                 else
                     closesocket(s);
             }
@@ -544,6 +726,7 @@ struct SessionServer {
 };
 
 static CRITICAL_SECTION g_sessionsLock;
+static CRITICAL_SECTION g_displaysLock; /* around giving users their displays */
 static std::map<DWORD, SessionServer *> g_sessions;
 static LONG g_supervisors;   /* supervisor threads still running */
 static HANDLE g_noSupervisors; /* set when that count is zero */
@@ -577,6 +760,19 @@ static HANDLE StartLauncher(DWORD session, HANDLE *launcher)
     std::wstring dir = xnt::ProgramDir();
     std::wstring exe = dir + L"\\xntsrvw.exe";
     std::wstring command = L"\"" + exe + L"\" --no-tray --wait";
+
+    /* Each user has a display of their own, so that several users' servers
+     * can run at once.  Without one (the registry refused, or all are taken)
+     * the launcher falls back to its default, display 0. */
+    std::wstring sid = xnt::TokenUserSid(token);
+    EnterCriticalSection(&g_displaysLock);
+    int display = xnt::AssignUserDisplay(sid);
+    LeaveCriticalSection(&g_displaysLock);
+    if (display >= 0)
+        command += L" --display=" + std::to_wstring(display);
+    else
+        Log(L"session " + std::to_wstring(session) + L": no display could be given to " +
+            (sid.empty() ? std::wstring(L"its user") : sid) + L"; using the default");
     wchar_t desktop[] = L"winsta0\\default";
     STARTUPINFOW si = {};
     PROCESS_INFORMATION pi = {};
@@ -603,7 +799,8 @@ static HANDLE StartLauncher(DWORD session, HANDLE *launcher)
         if (AssignProcessToJobObject(job, pi.hProcess)) {
             ResumeThread(pi.hThread);
             *launcher = pi.hProcess;
-            Log(L"session " + std::to_wstring(session) + L": started " + exe);
+            Log(L"session " + std::to_wstring(session) + L": started " + exe +
+                (display >= 0 ? L" for display :" + std::to_wstring(display) : std::wstring()));
         } else {
             Log(L"session " + std::to_wstring(session) + L": cannot put the server in a job (error " +
                 std::to_wstring(GetLastError()) + L")");
@@ -722,6 +919,7 @@ static DWORD WINAPI EndServerInSession(LPVOID param)
 static void ServeSession()
 {
     InitializeCriticalSection(&g_sessionsLock);
+    InitializeCriticalSection(&g_displaysLock);
     g_noSupervisors = CreateEventW(NULL, TRUE, TRUE, NULL);
 
     /* Users who are already logged in.  Later logins and logoffs arrive
