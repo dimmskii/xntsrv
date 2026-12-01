@@ -64,8 +64,11 @@ $lines = @(& "$dir\xntsrv.exe" --dry-run --no-auth)
 Check "launcher finds its server: $($lines[0])" ($lines[0] -like "`"$dir\xntsrv-server.exe`" :0 *")
 # It names the audio server it would start, unless one already runs (the
 # Session service may have started the X server, and audio with it, by now).
-if (Get-Process pulseaudio -ErrorAction SilentlyContinue) {
-    Check 'launcher leaves a running audio server be' ($lines.Count -eq 1)
+# Judged by what the launcher answered, since the Session service may be
+# starting one at this very moment: a check for the process taken before or
+# after the dry run can disagree with it.
+if ($lines.Count -eq 1) {
+    Check 'launcher leaves a running audio server be' ($null -ne (Get-Process pulseaudio -ErrorAction SilentlyContinue))
 } else {
     Check "launcher would start the audio server: $($lines[1])" ($lines[1] -like "`"$dir\audio\bin\pulseaudio.exe`" -n *")
 }
