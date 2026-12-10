@@ -137,6 +137,11 @@ licences.
 The xntsrv*.exe programs and guest\xntsrv-bridge are part of XNTsrv and are
 MIT licensed. Their source code is in the repository above.
 
+xntsrv-service.exe and guest\xntsrv-bridge contain OpenSSL 3.5
+(https://www.openssl.org), for the encrypted routes, built from the copy in
+the repository above. OpenSSL is licensed under the Apache License 2.0; its
+text is in OPENSSL-LICENSE.txt.
+
 $audioOrigin
 PulseAudio is licensed under the GNU LGPL version 2.1 or later; its source
 code is at https://gitlab.freedesktop.org/pulseaudio/pulseaudio (tag v15.0).
@@ -144,5 +149,6 @@ The Windows build recipe is based on pulseaudio-win32's
 (https://github.com/pgaskin/pulseaudio-win32, MIT licence). The
 libraries it comes with keep their own licences (LGPL, BSD and MIT family).
 "@ | Set-Content -Encoding utf8 (Join-Path $OutDir 'NOTICE.txt')
+Copy-Item (Join-Path $PSScriptRoot '..\..\openssl\LICENSE.txt') (Join-Path $OutDir 'OPENSSL-LICENSE.txt')
 
 Write-Output "Staged in $Root (core, audio, guest)"

@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
   push:
     branches: [master]
-    paths: ['xntsrv/**', '.github/workflows/windows.yml']
+    paths: ['xntsrv/**', 'openssl/**', '.github/workflows/windows.yml']
   pull_request:
-    paths: ['xntsrv/**', '.github/workflows/windows.yml']
+    paths: ['xntsrv/**', 'openssl/**', '.github/workflows/windows.yml']
 
 permissions:
   contents: read
@@ -19,12 +19,22 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          sparse-checkout: xntsrv/bridge
+          sparse-checkout: |
+            xntsrv/bridge
+            openssl
       - run: sudo apt-get update -q && sudo apt-get install -y -q musl-tools
+      # OpenSSL for the bridge's encryption, built with musl from openssl/.
+      - id: openssl
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/openssl-musl
+          key: openssl-musl-${{ hashFiles('openssl/VERSION.dat', 'xntsrv/bridge/build-openssl.sh') }}
+      - if: steps.openssl.outputs.cache-hit != 'true'
+        run: xntsrv/bridge/build-openssl.sh openssl "$RUNNER_TEMP/openssl-musl" musl-gcc
       - name: Build static binary
         working-directory: xntsrv/bridge
         run: >
-          make static CC=musl-gcc
+          make static CC=musl-gcc OPENSSL="$RUNNER_TEMP/openssl-musl"
           CFLAGS="-O2 -Wall -Wextra -Werror -idirafter /usr/include -idirafter /usr/include/x86_64-linux-gnu"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -54,9 +64,24 @@ jobs:
           sparse-checkout: |
             xntsrv
             xorg-server/hw/xwin
+            openssl
+
+      # OpenSSL for the encrypted routes, built with MSVC from openssl/.
+      - id: openssl
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/openssl-msvc
+          key: openssl-msvc-${{ hashFiles('openssl/VERSION.dat', 'xntsrv/build/build-openssl.cmd') }}
+      - name: Build OpenSSL
+        if: steps.openssl.outputs.cache-hit != 'true'
+        shell: cmd
+        run: |
+          choco install nasm jom -y --no-progress || exit /b 1
+          set "PATH=%PATH%;C:\Program Files\NASM"
+          xntsrv\build\build-openssl.cmd "%RUNNER_TEMP%\openssl-msvc" 4
 
       - name: Configure
-        run: cmake -S xntsrv -B build -A x64
+        run: cmake -S xntsrv -B build -A x64 "-DXNTSRV_OPENSSL=$env:RUNNER_TEMP\openssl-msvc"
 
       - name: Build
         run: cmake --build build --config Release
@@ -149,7 +174,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "makensis failed with exit code $LASTEXITCODE" }
 
       - name: Test installer
-        run: xntsrv/installer/test.ps1 -Setup (Get-ChildItem build/xntsrv-*-setup.exe).FullName
+        run: xntsrv/installer/test.ps1 -Setup (Get-ChildItem build/xntsrv-*-setup.exe).FullName -Probe build/bin/Release/xntsrv-tls-probe.exe
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

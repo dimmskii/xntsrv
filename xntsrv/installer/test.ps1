@@ -1,6 +1,10 @@
 # Installs, upgrades and uninstalls XNTsrv silently and checks the result.
 # Changes the machine it runs on: needs an elevated prompt, meant for CI.
-param([Parameter(Mandatory)] [string] $Setup)
+param(
+    [Parameter(Mandatory)] [string] $Setup,
+    # xntsrv-tls-probe.exe from the build, for the encrypted route's checks.
+    [string] $Probe
+)
 $ErrorActionPreference = 'Stop'
 
 $dir = Join-Path $env:ProgramFiles 'XNTsrv'
@@ -162,6 +166,21 @@ if ($ip) {
     $env:XAUTHORITY = Join-Path $env:LOCALAPPDATA 'XNTsrv\Xauthority'
     $info = & "$dir\xwininfo.exe" -root -display "${ip}:0" 2>&1 | Out-String
     Check "an X client reaches the server through the TCP service at ${ip}:0" ($info -match 'Width: \d+')
+    if ($Probe -and (Test-Path $Probe)) {
+        # Encrypted: TLS 1.3 with this user's key, as the bridge does it.
+        $out = & $Probe $ip 6000 2>&1 | Out-String
+        Write-Output ($out.Trim())
+        Check "an encrypted X client (TLS with the user key) reaches the server at ${ip}:6000" ($LASTEXITCODE -eq 0 -and $out -match 'X server: Success')
+        Check 'the encrypted connection uses the hybrid key exchange (X25519MLKEM768)' ($out -match 'X25519MLKEM768')
+        $null = & $Probe $ip 6000 --other-key 2>&1
+        Check 'an encrypted client with another key is refused' ($LASTEXITCODE -eq 2)
+        # The key, not the port, says whose display: 6005 is the made-up
+        # user's, but this user's key leads to this user's display.
+        $out = & $Probe $ip 6005 2>&1 | Out-String
+        Check "an encrypted client reaches its key's display whatever port it uses (${ip}:6005)" ($LASTEXITCODE -eq 0 -and $out -match 'X server: Success')
+    } else {
+        Write-Output 'skipped the encrypted checks: no xntsrv-tls-probe.exe given'
+    }
 } else {
     Write-Output 'skipped the TCP relay check: no network address'
 }

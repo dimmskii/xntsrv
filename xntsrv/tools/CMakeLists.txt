@@ -1,4 +1,8 @@
 xntsrv_program(xntsrv-service xntsrv-service.cpp)
+target_link_libraries(xntsrv-service PRIVATE xntsrv_openssl)
+# For the system test only (installer/test.ps1); the installer does not take it.
+xntsrv_program(xntsrv-tls-probe xntsrv-tls-probe.cpp)
+target_link_libraries(xntsrv-tls-probe PRIVATE xntsrv_openssl)
 xntsrv_program(xntsrv-register xntsrv-register.cpp)
 xntsrv_program(xntsrv-unregister xntsrv-unregister.cpp)
 xntsrv_program(xntsrv-reset xntsrv-reset.cpp)

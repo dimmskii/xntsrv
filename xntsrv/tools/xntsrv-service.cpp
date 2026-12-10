@@ -9,7 +9,15 @@
  * authentication still happens between the client and the server.
  *
  * Each route carries the channels in xnt::kChannels: X, and the audio server
- * started with it.  The TCP route carries audio only when HKLM\SOFTWARE\
+ * started with it.
+ *
+ * The wsl and tcp routes take encrypted connections and unencrypted ones on
+ * the same ports, told apart by their first byte (TLS starts with 0x16, X
+ * with 'l' or 'B', PulseAudio with 0).  An encrypted connection is TLS 1.3
+ * with a Windows user's key (user-key, see bridge/xntsrv-tls.h): the service
+ * decrypts it and relays it to that user's display, whatever port it came in
+ * on.  An unencrypted one goes where it always did.  Only 127.0.0.1 ever sees
+ * the unencrypted bytes of an encrypted connection.  The TCP route carries audio only when HKLM\SOFTWARE\
  * XNTsrv\TCP\Audio is 1, since the microphone is behind it.
  *
  *   wsl      Listens on the Hyper-V socket of the running WSL virtual machine.
@@ -52,6 +60,8 @@
 #include <userenv.h>
 #include <wtsapi32.h>
 #include <winternl.h>
+
+#include "../bridge/xntsrv-tls.h"
 
 #include <functional>
 #include <map>
@@ -158,22 +168,307 @@ struct Listener {
 struct Accepted {
     SOCKET client;
     const xnt::Channel *channel;
-    unsigned port; /* on 127.0.0.1: the channel's, for the display it is routed to */
+    int display;       /* for an unencrypted connection; -1 refuses it */
+    std::wstring from; /* for the log: whose guest, when the route knows */
 };
 
 /* Which display a connection accepted on `listener` goes to, or -1 to refuse
  * it.  The router logs why it refuses. */
 typedef std::function<int(const Listener &listener)> Router;
 
-/* Thread: connect an accepted client to its channel's local port and relay. */
+/* ---- encrypted connections --------------------------------------------- */
+
+/* The users' keys, by key id, read from their profiles; read again when a
+ * guest presents a key id not seen, at most once a second. */
+struct UserKey {
+    std::wstring sid;
+    unsigned char key[XNT_TLS_KEY_LEN];
+};
+static SRWLOCK g_keysLock = SRWLOCK_INIT;
+static std::map<std::string, UserKey> g_keys;
+static ULONGLONG g_keysRead;
+static SSL_CTX *g_tls; /* NULL: encrypted connections are refused */
+
+/* A user's profile folder, from the registry; empty if unknown. */
+static std::wstring ProfileDir(const std::wstring &sid)
+{
+    wchar_t buf[MAX_PATH];
+    DWORD size = sizeof buf;
+    std::wstring key = L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\" + sid;
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, key.c_str(), L"ProfileImagePath", RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, NULL,
+                     buf, &size) != ERROR_SUCCESS)
+        return L"";
+    return buf;
+}
+
+/* Exactly XNT_TLS_KEY_LEN bytes from `path`, or false. */
+static bool ReadKeyFile(const std::wstring &path, unsigned char *key)
+{
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE)
+        return false;
+    unsigned char buf[XNT_TLS_KEY_LEN + 1];
+    DWORD n = 0;
+    bool ok = ReadFile(h, buf, sizeof buf, &n, NULL) && n == XNT_TLS_KEY_LEN;
+    CloseHandle(h);
+    if (ok)
+        CopyMemory(key, buf, XNT_TLS_KEY_LEN);
+    SecureZeroMemory(buf, sizeof buf);
+    return ok;
+}
+
+/* Read the key of every user who has been given a display.  The key lives in
+ * %LOCALAPPDATA%\XNTsrv, at its usual place under the profile. */
+static void ReadUserKeys()
+{
+    for (auto &k : g_keys)
+        SecureZeroMemory(k.second.key, sizeof k.second.key);
+    g_keys.clear();
+    HKEY displays = NULL;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, xnt::kDisplaysKey, 0, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &displays) !=
+        ERROR_SUCCESS)
+        return;
+    for (DWORD i = 0;; i++) {
+        wchar_t name[256];
+        DWORD nameLen = ARRAYSIZE(name);
+        LONG rc = RegEnumValueW(displays, i, name, &nameLen, NULL, NULL, NULL, NULL);
+        if (rc == ERROR_NO_MORE_ITEMS)
+            break;
+        if (rc != ERROR_SUCCESS)
+            continue;
+        std::wstring profile = ProfileDir(name);
+        if (profile.empty())
+            continue;
+        UserKey entry;
+        entry.sid = name;
+        char id[XNT_TLS_ID_LEN + 1];
+        std::wstring path = profile + L"\\AppData\\Local\\" + xnt::kUserDataDir + L"\\" + xnt::kUserKeyFile;
+        if (ReadKeyFile(path, entry.key) && xnt_tls_key_id(entry.key, id))
+            g_keys[id] = entry;
+        SecureZeroMemory(entry.key, sizeof entry.key);
+    }
+    RegCloseKey(displays);
+    g_keysRead = GetTickCount64();
+}
+
+static bool FindUserKey(const std::string &id, UserKey *out)
+{
+    AcquireSRWLockExclusive(&g_keysLock);
+    auto it = g_keys.find(id);
+    if (it == g_keys.end() && GetTickCount64() - g_keysRead >= 1000) {
+        ReadUserKeys();
+        it = g_keys.find(id);
+    }
+    bool found = it != g_keys.end();
+    if (found)
+        *out = it->second;
+    ReleaseSRWLockExclusive(&g_keysLock);
+    return found;
+}
+
+/* What the handshake found out about the guest. */
+struct TlsPeer {
+    std::wstring sid;
+};
+
+/* TLS asks which key the guest's identity names.  No session (an identity
+ * that is not ours, or a key nobody here has) fails the handshake. */
+static int FindKey(SSL *ssl, const unsigned char *identity, size_t len, SSL_SESSION **session)
+{
+    int cipher = 0;
+    char id[XNT_TLS_ID_LEN + 1];
+    UserKey key;
+
+    *session = NULL;
+    if (!xnt_tls_parse_identity(identity, len, &cipher, id) || !FindUserKey(id, &key))
+        return 1;
+    *session = xnt_tls_session(ssl, key.key, cipher);
+    SecureZeroMemory(key.key, sizeof key.key);
+    TlsPeer *peer = (TlsPeer *)SSL_get_app_data(ssl);
+    if (peer && *session)
+        peer->sid = key.sid;
+    return 1;
+}
+
+/* Set up TLS for the route services, before any connection thread starts. */
+static void InitTls()
+{
+    g_tls = SSL_CTX_new(TLS_server_method());
+    if (!g_tls || !xnt_tls_configure(g_tls)) {
+        Log(L"cannot set up TLS: encrypted connections will be refused");
+        SSL_CTX_free(g_tls);
+        g_tls = NULL;
+        return;
+    }
+    SSL_CTX_set_psk_find_session_callback(g_tls, FindKey);
+    AcquireSRWLockExclusive(&g_keysLock);
+    ReadUserKeys();
+    Log(L"encryption: TLS 1.3, " + std::to_wstring(g_keys.size()) + L" user key(s) found");
+    ReleaseSRWLockExclusive(&g_keysLock);
+}
+
+/* The first byte the client sends, without taking it; -1 if none comes in
+ * time.  Every client speaks first: X and PulseAudio, and TLS. */
+static int FirstByte(SOCKET s)
+{
+    fd_set readable;
+    FD_ZERO(&readable);
+    FD_SET(s, &readable);
+    timeval wait = { 30, 0 };
+    unsigned char b = 0;
+    if (select(0, &readable, NULL, NULL, &wait) <= 0 || recv(s, (char *)&b, 1, MSG_PEEK) != 1)
+        return -1;
+    return b;
+}
+
+static bool WaitSocket(SOCKET s, bool forWriting)
+{
+    fd_set set;
+    FD_ZERO(&set);
+    FD_SET(s, &set);
+    return select(0, forWriting ? NULL : &set, forWriting ? &set : NULL, NULL, NULL) > 0;
+}
+
+static bool TlsWriteAll(SSL *ssl, SOCKET s, const char *buf, int len)
+{
+    while (len > 0) {
+        int n = SSL_write(ssl, buf, len);
+        if (n > 0) {
+            buf += n;
+            len -= n;
+            continue;
+        }
+        int err = SSL_get_error(ssl, n);
+        if (!((err == SSL_ERROR_WANT_WRITE && WaitSocket(s, true)) || (err == SSL_ERROR_WANT_READ && WaitSocket(s, false))))
+            return false;
+    }
+    return true;
+}
+
+/* Send TLS's end-of-stream (close_notify); reading goes on. */
+static void TlsCloseWrite(SSL *ssl, SOCKET s)
+{
+    for (int tries = 0; tries < 16; tries++) {
+        int r = SSL_shutdown(ssl);
+        if (r >= 0 || SSL_get_error(ssl, r) != SSL_ERROR_WANT_WRITE || !WaitSocket(s, true))
+            return;
+    }
+}
+
+/* Relay() for an encrypted client: decrypt what it sends to `server`, and
+ * encrypt what comes back, record by record as it arrives. */
+static void RelayTls(SSL *ssl, SOCKET client, SOCKET server)
+{
+    static const int kBuf = 65536;
+    char *buf = (char *)HeapAlloc(GetProcessHeap(), 0, kBuf);
+    bool open[2] = { true, true }; /* still reading from the client, from the server */
+    u_long nonBlocking = 1;
+
+    ioctlsocket(client, FIONBIO, &nonBlocking);
+    while (buf && (open[0] || open[1])) {
+        /* Hand on everything TLS has decrypted or can read now. */
+        while (open[0]) {
+            int n = SSL_read(ssl, buf, kBuf);
+            if (n > 0) {
+                if (!SendAll(server, buf, n)) {
+                    open[0] = open[1] = false;
+                    break;
+                }
+                continue;
+            }
+            int err = SSL_get_error(ssl, n);
+            if (err == SSL_ERROR_WANT_READ)
+                break;
+            if (err == SSL_ERROR_WANT_WRITE && WaitSocket(client, true))
+                continue;
+            shutdown(server, SD_SEND); /* the client ended: pass it on */
+            open[0] = false;
+        }
+        if (!open[0] && !open[1])
+            break;
+
+        fd_set readable;
+        FD_ZERO(&readable);
+        if (open[0])
+            FD_SET(client, &readable);
+        if (open[1])
+            FD_SET(server, &readable);
+        if (select(0, &readable, NULL, NULL, NULL) <= 0)
+            break;
+        if (open[1] && FD_ISSET(server, &readable)) {
+            int n = recv(server, buf, kBuf, 0);
+            if (n <= 0) {
+                TlsCloseWrite(ssl, client);
+                open[1] = false;
+            } else if (!TlsWriteAll(ssl, client, buf, n)) {
+                open[0] = open[1] = false;
+            }
+        }
+        /* The client's data is read at the top of the loop. */
+    }
+    if (buf)
+        HeapFree(GetProcessHeap(), 0, buf);
+}
+
+/* Thread: find out whether the client encrypts, connect it to its channel's
+ * local port for the right display, and relay. */
 static DWORD WINAPI Connection(LPVOID param)
 {
     Accepted *accepted = (Accepted *)param;
     SOCKET client = accepted->client;
     const xnt::Channel &channel = *accepted->channel;
-    unsigned port = accepted->port;
+    int display = accepted->display;
+    std::wstring from = accepted->from;
     delete accepted;
     SendAtOnce(client);
+
+    int first = FirstByte(client);
+    SSL *ssl = NULL;
+    TlsPeer peer;
+    if (first < 0) {
+        closesocket(client);
+        return 0;
+    }
+    if (first == 0x16) {
+        /* TLS: the key decides whose display this is. */
+        DWORD timeout = 30000;
+        setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof timeout);
+        ssl = g_tls ? SSL_new(g_tls) : NULL;
+        if (ssl) {
+            SSL_set_app_data(ssl, &peer);
+            SSL_set_fd(ssl, (int)client);
+        }
+        if (!ssl || SSL_accept(ssl) != 1 || peer.sid.empty()) {
+            Log(std::wstring(L"encrypted connection for ") + channel.name +
+                L" refused: its key is no user's here, or the handshake failed");
+            SSL_free(ssl);
+            closesocket(client);
+            return 0;
+        }
+        timeout = 0;
+        setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof timeout);
+        display = xnt::DisplayForUser(peer.sid);
+        std::wstring group;
+        for (const char *c = xnt_tls_group(ssl); *c; c++)
+            group += (wchar_t)*c;
+        from = L"user " + peer.sid + L"'s guest, encrypted (" + group + L")";
+        if (display < 0) {
+            Log(L"connection from " + from + L" refused: that user has no display, and :0 is someone else's");
+            SSL_free(ssl);
+            closesocket(client);
+            return 0;
+        }
+    } else if (display < 0) {
+        Log(std::wstring(L"unencrypted connection for ") + channel.name + (from.empty() ? L"" : L" from " + from) +
+            L" refused: no display for it");
+        closesocket(client);
+        return 0;
+    } else if (from.empty()) {
+        from = L"a guest, unencrypted";
+    } else {
+        from += L", unencrypted";
+    }
+    unsigned port = channel.localPort + (unsigned)display;
 
     sockaddr_in addr = {};
     addr.sin_family = AF_INET;
@@ -184,23 +479,27 @@ static DWORD WINAPI Connection(LPVOID param)
     SOCKET server = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (server != INVALID_SOCKET && connect(server, (sockaddr *)&addr, sizeof addr) == 0) {
         SendAtOnce(server);
-        Log(L"connection accepted, relaying to " + where);
-        Relay(client, server);
+        Log(L"connection from " + from + L", relaying to " + where);
+        if (ssl)
+            RelayTls(ssl, client, server);
+        else
+            Relay(client, server);
         Log(L"connection to " + where + L" closed");
     } else {
-        Log(L"connection accepted, but nothing answers for " + where);
+        Log(L"connection from " + from + L", but nothing answers for " + where);
     }
     /* If no server is running, the client simply sees the connection close. */
     if (server != INVALID_SOCKET)
         closesocket(server);
+    SSL_free(ssl);
     closesocket(client);
     return 0;
 }
 
 /* Accept on the given listeners for a few seconds, handing each connection to
- * its own thread, relayed to the display `route` picks for it (without a
- * router, the listener's own display).  Returns false if a listener failed and should be
- * rebuilt. */
+ * its own thread.  An unencrypted one is relayed to the display `route` picks
+ * for it (without a router, the listener's own display), an encrypted one to
+ * its key's user's.  Returns false if a listener failed and should be rebuilt. */
 static bool AcceptFor(const std::vector<Listener> &listeners, DWORD milliseconds, const Router &route = nullptr)
 {
     ULONGLONG until = GetTickCount64() + milliseconds;
@@ -220,11 +519,8 @@ static bool AcceptFor(const std::vector<Listener> &listeners, DWORD milliseconds
             if (client == INVALID_SOCKET)
                 return false;
             int display = route ? route(l) : (int)l.display;
-            if (display < 0) {
-                closesocket(client);
-                continue;
-            }
-            Accepted *accepted = new Accepted{ client, l.channel, l.channel->localPort + (unsigned)display };
+            std::wstring from = l.owner.empty() ? L"" : L"user " + l.owner + L"'s WSL";
+            Accepted *accepted = new Accepted{ client, l.channel, display, from };
             HANDLE thread = CreateThread(NULL, 0, Connection, accepted, 0, NULL);
             if (thread) {
                 CloseHandle(thread);
@@ -356,15 +652,11 @@ static SOCKET ListenOnVm(const std::wstring &vmId, unsigned vsockPort)
     return s;
 }
 
-/* Router for the WSL service: the display of the user whose VM it is. */
+/* Router for the WSL service's unencrypted connections: the display of the
+ * user whose VM it is (-1 if they have none, and :0 is someone else's). */
 static int RouteWsl(const Listener &l)
 {
-    int display = xnt::DisplayForUser(l.owner);
-    if (display < 0)
-        Log(L"connection refused: its user " + l.owner + L" has no display, and :0 is someone else's");
-    else
-        Log(L"connection from user " + l.owner + L"'s WSL goes to display :" + std::to_wstring(display));
-    return display;
+    return xnt::DisplayForUser(l.owner);
 }
 
 static void ServeWsl()
@@ -994,6 +1286,8 @@ static void Serve()
     WSADATA wsa;
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0)
         return;
+    if (lstrcmpW(g_service->mode, L"wsl") == 0 || lstrcmpW(g_service->mode, L"tcp") == 0)
+        InitTls();
     if (lstrcmpW(g_service->mode, L"wsl") == 0)
         ServeWsl();
     else if (lstrcmpW(g_service->mode, L"tcp") == 0)
