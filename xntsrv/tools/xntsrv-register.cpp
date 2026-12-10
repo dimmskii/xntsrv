@@ -302,6 +302,11 @@ int wmain(int argc, wchar_t **argv)
             ok = false;
     }
 
+    /* Someone chose which services run: the wizard then shows their choice,
+     * not the recommended one it offers a new install. */
+    if (!enable.empty() || !disable.empty())
+        ok = SetDword(xnt::kInstallKey, L"ServicesConfigured", 1) && ok;
+
     if (path >= 0) {
         bool changed = false;
         if (xnt::SetMachinePathEntry(dir, path == 1, &changed)) {

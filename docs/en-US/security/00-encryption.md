@@ -28,7 +28,7 @@ Until a guest has the key, its bridge tries unencrypted, says so in its log, and
 
 ## The `Encryption` setting
 
-Each route decides what it accepts, with an `Encryption` value (`REG_DWORD`) under `HKLM\SOFTWARE\XNTsrv\WSL` or `HKLM\SOFTWARE\XNTsrv\TCP`. It is read for every connection, so a change applies at once, with no restart:
+Each route decides what it accepts, with an `Encryption` value (`REG_DWORD`) under `HKLM\SOFTWARE\XNTsrv\WSL` or `HKLM\SOFTWARE\XNTsrv\TCP`, which the Bridge Service Setup Wizard sets (Start menu, **XNTsrv**), or `xntsrv-register --set=tcp.encryption=1` from an administrator prompt. It is read for every connection, so a change applies at once, with no restart:
 
 | `Encryption` | Accepts |
 |---|---|

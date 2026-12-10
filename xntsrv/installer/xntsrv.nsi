@@ -23,6 +23,7 @@ Unicode true
 !include "LogicLib.nsh"
 !include "Sections.nsh"
 !include "FileFunc.nsh"
+!include "MUI2.nsh"
 
 !ifndef VERSION
   !error "pass /DVERSION=x.y.z"
@@ -48,10 +49,9 @@ OutFile "${OUTFILE}"
 InstallDir "$PROGRAMFILES64\XNTsrv"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
-XPStyle on
-Icon "${ICON}"
-UninstallIcon "${ICON}"
-LicenseData "${LICENCE}"
+!define MUI_ICON "${ICON}"
+!define MUI_UNICON "${ICON}"
+!define MUI_ABORTWARNING
 
 VIProductVersion "${VERSION}.0"
 VIAddVersionKey "ProductName" "XNTsrv"
@@ -69,13 +69,22 @@ InstType "X server only"
 Var Params
 Var HadServices
 
-Page license
-Page components
-Page directory
-Page instfiles
+!insertmacro MUI_PAGE_LICENSE "${LICENCE}"
+!insertmacro MUI_PAGE_COMPONENTS
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+; The Bridge Service Setup Wizard, offered when the services are installed:
+; an interactive install leaves them for it to set up.
+!define MUI_FINISHPAGE_RUN
+!define MUI_FINISHPAGE_RUN_TEXT "Launch the Bridge Service Setup Wizard"
+!define MUI_FINISHPAGE_RUN_FUNCTION LaunchWizard
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW FinishPageShow
+!insertmacro MUI_PAGE_FINISH
 
-UninstPage uninstConfirm
-UninstPage instfiles
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+
+!insertmacro MUI_LANGUAGE "English"
 
 ; ---- remembering the choice ------------------------------------------
 
@@ -155,6 +164,8 @@ SectionGroup /e "Bridge services" SecBridge
   ; installs them, or removes them when this is left out.
   Section "Services (Session, WSL, TCP)" SecServices
     SectionIn 1
+    SetShellVarContext all
+    CreateShortCut "$SMPROGRAMS\XNTsrv\Bridge Service Setup Wizard.lnk" "$INSTDIR\xntsrvbwiz.exe" "" "$INSTDIR\xntsrv-server.exe" 0
   SectionEnd
 
   Section "Files for Linux guests" SecGuest
@@ -187,8 +198,11 @@ Section "-Register"
   ${IfNot} ${SectionIsSelected} ${SecServices}
     StrCpy $3 "--no-services"
   ${Else}
+    ; A silent install enables Session and WSL where there were no services;
+    ; an interactive one leaves that to the wizard on the finish page.
     StrCpy $4 ""
     ${If} $HadServices == ""
+    ${AndIf} ${Silent}
       StrCpy $4 "session,wsl"
     ${EndIf}
     ClearErrors
@@ -234,6 +248,19 @@ Section "-Register"
   WriteRegDWORD HKLM "${UNINSTKEY}" "NoModify" 1
   WriteRegDWORD HKLM "${UNINSTKEY}" "NoRepair" 1
 SectionEnd
+
+; As the logged-in user, not elevated like the installer: through Explorer.
+; An administrator's elevation is the wizard's own business, at Finish.
+Function LaunchWizard
+  Exec '"$WINDIR\explorer.exe" "$INSTDIR\xntsrvbwiz.exe"'
+FunctionEnd
+
+Function FinishPageShow
+  ${IfNot} ${SectionIsSelected} ${SecServices}
+    ShowWindow $mui.FinishPage.Run ${SW_HIDE}
+    SendMessage $mui.FinishPage.Run ${BM_SETCHECK} ${BST_UNCHECKED} 0
+  ${EndIf}
+FunctionEnd
 
 Function .onInit
   ; Upgrade in place: reuse the folder a previous install registered, and

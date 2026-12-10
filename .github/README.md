@@ -29,7 +29,7 @@ It is based on [VcXsrv](https://github.com/marchaesen/vcxsrv).
 
 You need Windows 10 or 11 (64-bit) with WSL 2.
 
-1. **Windows:** download `xntsrv-<version>-setup.exe` from the [latest release](https://github.com/dimmskii/xntsrv/releases/latest) and run it. Turn WSLg off and restart WSL ([details](../docs/en-US/setup/00-installation.md)).
+1. **Windows:** download `xntsrv-<version>-setup.exe` from the [latest release](https://github.com/dimmskii/xntsrv/releases/latest) and run it; at the end, the Bridge Service Setup Wizard sets up the services. Turn WSLg off and restart WSL ([details](../docs/en-US/setup/00-installation.md)).
 2. **Each WSL distribution:**
 
    ```sh

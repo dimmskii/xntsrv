@@ -30,12 +30,14 @@ function CheckInstalled([string] $pass, [bool] $services = $true) {
         Check "$pass`: Session service running" ((Get-Service XNTsrvSession -ErrorAction SilentlyContinue).Status -eq 'Running')
         $tcp = Get-Service XNTsrvTCP -ErrorAction SilentlyContinue
         Check "$pass`: TCP service installed, disabled and stopped" ($tcp.Status -eq 'Stopped' -and $tcp.StartType -eq 'Disabled')
+        Check "$pass`: Bridge Service Setup Wizard in the Start menu" (Test-Path (Join-Path $startMenu 'Bridge Service Setup Wizard.lnk'))
     } else {
         Check "$pass`: no services" ($null -eq (Get-Service XNTsrvWSL, XNTsrvTCP, XNTsrvSession -ErrorAction SilentlyContinue))
+        Check "$pass`: no wizard in the Start menu" (-not (Test-Path (Join-Path $startMenu 'Bridge Service Setup Wizard.lnk')))
     }
     Check "$pass`: Start menu group with the Headless Start shortcut" (Test-Path $shortcutPath)
     foreach ($f in 'xntsrv.exe', 'xntsrvw.exe', 'xntsrv-server.exe', 'xntsrv-service.exe', 'xntsrv-register.exe',
-                   'xntsrv-unregister.exe', 'xntsrv-reset.exe', 'xntsrv-appearance.exe', 'xkbcomp.exe', 'vcruntime140.dll',
+                   'xntsrv-unregister.exe', 'xntsrv-reset.exe', 'xntsrv-appearance.exe', 'xntsrvbwiz.exe', 'xkbcomp.exe', 'vcruntime140.dll',
                    'theme\gtk-3.0\gtk.css', 'theme\gtk-2.0\gtkrc', 'theme\index.theme', 'NOTICE.txt', 'uninstall.exe', 'xkbdata', 'fonts', 'locale') {
         Check "$pass`: installed $f" (Test-Path (Join-Path $dir $f))
     }

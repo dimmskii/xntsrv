@@ -1,7 +1,7 @@
 # Builds the XNTsrv Windows programs.  The Linux-side bridge has its own
 # Makefile in bridge/.
 cmake_minimum_required(VERSION 3.20)
-project(xntsrv LANGUAGES CXX)
+project(xntsrv LANGUAGES CXX RC)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -42,3 +42,4 @@ enable_testing()
 add_subdirectory(launcher)
 add_subdirectory(tools)
 add_subdirectory(appearance)
+add_subdirectory(wizard)

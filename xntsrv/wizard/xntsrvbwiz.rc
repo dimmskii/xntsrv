@@ -1,0 +1,99 @@
+// Resources of xntsrvbwiz, the Bridge Service Setup Wizard.  Each language
+// has its own copy of the dialogs and strings below; English (United States)
+// first.  A translation copies this block under its own LANGUAGE line.
+//
+// SPDX-License-Identifier: MIT
+#include <windows.h>
+#include "resource.h"
+
+1 RT_MANIFEST "xntsrvbwiz.manifest"
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+IDD_INTRO DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+FONT 9, "Segoe UI", 400, 0, 1
+BEGIN
+    LTEXT "This wizard sets up the XNTsrv bridge services: whether XNTsrv starts when you log in, and how Linux programs in WSL and on other machines reach it, with sound and encryption.", -1, 0, 0, 317, 30
+    LTEXT "It changes settings for every user of this computer, so Windows asks for an administrator's permission when you finish. You can run it again at any time from the Start menu (XNTsrv, Bridge Service Setup Wizard).", -1, 0, 36, 317, 30
+END
+
+IDD_SESSION DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+FONT 9, "Segoe UI", 400, 0, 1
+BEGIN
+    AUTOCHECKBOX "&Start XNTsrv automatically when any Windows user logs in", IDC_SESSION, 0, 0, 317, 12
+    LTEXT "The XNTsrv Session service runs each logged-in user's X server, with their own display, and starts it again if it ends. Without it, start XNTsrv yourself from the Start menu (XNTsrv (Headless Start)).", -1, 12, 16, 305, 30
+END
+
+IDD_ROUTES DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+FONT 9, "Segoe UI", 400, 0, 1
+BEGIN
+    LTEXT "How may Linux programs reach XNTsrv?", -1, 0, 0, 317, 10
+    AUTOCHECKBOX "&WSL: over the Hyper-V socket, from WSL distributions on this computer", IDC_ROUTE_WSL, 0, 16, 317, 12
+    AUTOCHECKBOX "&TCP: over the local network, from other Linux machines (VMware guests, say)", IDC_ROUTE_TCP, 0, 32, 317, 12
+    LTEXT "Each route is a service of its own. Both are encrypted unless you choose otherwise on the next pages.", -1, 0, 52, 317, 20
+END
+
+IDD_WSL DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+FONT 9, "Segoe UI", 400, 0, 1
+BEGIN
+    AUTOCHECKBOX "&Sound: Linux programs play and record through Windows (PulseAudio)", IDC_WSL_AUDIO, 0, 0, 317, 12
+    GROUPBOX "Encryption (TLS 1.3, with each user's key)", -1, 0, 20, 317, 58
+    AUTORADIOBUTTON "&Encrypted connections only (recommended)", IDC_WSL_ENC2, 8, 34, 300, 12, WS_GROUP
+    AUTORADIOBUTTON "Encrypted or &unencrypted (for bridges without the key)", IDC_WSL_ENC1, 8, 48, 300, 12
+    AUTORADIOBUTTON "Unencrypted &only (for troubleshooting)", IDC_WSL_ENC0, 8, 62, 300, 12
+    LTEXT "WSL distributions need the bridge: in each one, run the install script shown in the documentation. It reads your key by itself.", -1, 0, 86, 317, 20
+END
+
+IDD_TCP DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+FONT 9, "Segoe UI", 400, 0, 1
+BEGIN
+    AUTOCHECKBOX "&Sound: let other machines' programs play and record through Windows", IDC_TCP_AUDIO, 0, 0, 317, 12
+    GROUPBOX "Encryption (TLS 1.3, with each user's key)", -1, 0, 20, 317, 58
+    AUTORADIOBUTTON "&Encrypted connections only (recommended)", IDC_TCP_ENC2, 8, 34, 300, 12, WS_GROUP
+    AUTORADIOBUTTON "Encrypted or &unencrypted (for X programs connecting without a bridge)", IDC_TCP_ENC1, 8, 48, 300, 12
+    AUTORADIOBUTTON "Unencrypted &only (for troubleshooting)", IDC_TCP_ENC0, 8, 62, 300, 12
+    LTEXT "Each other machine needs the bridge, and copies of your user-key, Xauthority and pulse-cookie files.", -1, 0, 84, 220, 20
+    PUSHBUTTON "Open the &key folder", IDC_TCP_FOLDER, 226, 84, 91, 14
+    CONTROL "<a>How to set up other Linux machines</a>", IDC_TCP_LINK, "SysLink", WS_TABSTOP, 0, 108, 317, 10
+END
+
+IDD_SUMMARY DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+FONT 9, "Segoe UI", 400, 0, 1
+BEGIN
+    LTEXT "", IDC_SUMMARY_TEXT, 0, 0, 317, 143
+END
+
+STRINGTABLE
+BEGIN
+    IDS_TITLE "Bridge Service Setup Wizard"
+    IDS_HEAD_INTRO "Set up the XNTsrv bridge services"
+    IDS_HEAD_SESSION "Starting XNTsrv"
+    IDS_HEAD_ROUTES "Routes from Linux"
+    IDS_HEAD_WSL "WSL"
+    IDS_HEAD_TCP "TCP, for other Linux machines"
+    IDS_HEAD_SUMMARY "Ready to apply"
+    IDS_ON "on"
+    IDS_OFF "off"
+    IDS_SUM_SESSION "Start XNTsrv when a user logs in: %s"
+    IDS_SUM_WSL "WSL route: %s"
+    IDS_SUM_TCP "TCP route: %s"
+    IDS_SUM_SOUND "with sound"
+    IDS_SUM_NOSOUND "without sound"
+    IDS_ENC2 "encrypted only"
+    IDS_ENC1 "encrypted or unencrypted"
+    IDS_ENC0 "unencrypted only"
+    IDS_SUM_APPLY "Click Finish to apply these settings. Windows asks for an administrator's permission."
+    IDS_DONE "The bridge services are set up."
+    IDS_DONE_TCP "\n\nFor other Linux machines: install the bridge on each, and copy your user-key, Xauthority and pulse-cookie files from %LOCALAPPDATA%\\XNTsrv to its /etc/xntsrv."
+    IDS_CANCELLED "Nothing was changed: Windows did not get an administrator's permission."
+    IDS_FAILED "Applying the settings failed (xntsrv-register exit code %u). Run this from an administrator prompt to see why:\n\n%s"
+    IDS_NO_REGISTER "xntsrv-register.exe is missing from the XNTsrv folder (%s). Repair XNTsrv by running its installer again."
+    IDS_DOCS_LANGUAGE "en-US"
+    IDS_NOTHING "nothing enabled: Linux programs cannot reach XNTsrv"
+END

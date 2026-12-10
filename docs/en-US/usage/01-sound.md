@@ -2,7 +2,7 @@
 
 The server starts a sound server (PulseAudio) along with it, hidden, which ends when the X server does. Linux programs play through Windows' default output device and record from its default input (the microphone). It lets go of the Windows sound devices after 10 seconds without use, so the microphone is not held open while nothing records.
 
-The sound server listens on this computer only, behind its own cookie (`%LOCALAPPDATA%\XNTsrv\pulse-cookie`), to which the install script points `PULSE_COOKIE`. Its connections travel through the bridge **encrypted, like X's**. The XNTsrv WSL service carries them; the TCP service carries them only when you set the `Audio` value (`REG_DWORD`, 1) under `HKLM\SOFTWARE\XNTsrv\TCP`, since the microphone is behind it.
+The sound server listens on this computer only, behind its own cookie (`%LOCALAPPDATA%\XNTsrv\pulse-cookie`), to which the install script points `PULSE_COOKIE`. Its connections travel through the bridge **encrypted, like X's**. The XNTsrv WSL service carries them unless its `Audio` value (`REG_DWORD`, under `HKLM\SOFTWARE\XNTsrv\WSL`) is 0; the TCP service carries them only when its own `Audio` value (under `HKLM\SOFTWARE\XNTsrv\TCP`) is 1, since the microphone is behind it. The Bridge Service Setup Wizard's sound checkboxes set both.
 
 It is left out when you start the server with `xntsrv -A` (`--no-audio`), when the Audio component is not installed, and when something on this computer already answers on its port, such as a PulseAudio server of your own, which is then used instead. Its log is `%LOCALAPPDATA%\XNTsrv\audio\pulseaudio.log`.
 

@@ -18,18 +18,25 @@ You need Windows 10 or 11 (64-bit) with WSL 2. Linux machines other than WSL (VM
    | **Audio** | The sound server (PulseAudio). |
    | **Add to PATH** | Off unless ticked: puts the install folder on the system PATH, so `xntsrv` and the X tools (`xauth`, `xhost` and others) work from any prompt. It goes at the end of PATH, so programs of the same name that are already on it (PuTTY's `plink`, say) keep coming first. |
 
-   A new install enables the Session and WSL services; an upgrade keeps your choices and the services' settings. For a silent install, `/S` takes `/NOSERVICES`, `/NOGUEST`, `/NOAUDIO` and `/PATH`, or the opposites (`/SERVICES`, `/GUEST`, `/AUDIO`, `/NOPATH`), and `/TCP` also enables the TCP service.
+   An upgrade keeps your choices and the services' settings. A silent install (`/S`) has no wizard (below), so it enables the Session and WSL services itself where there were none; it takes `/NOSERVICES`, `/NOGUEST`, `/NOAUDIO` and `/PATH`, or the opposites (`/SERVICES`, `/GUEST`, `/AUDIO`, `/NOPATH`), and `/TCP` also enables the TCP service.
 
    When your server first starts, XNTsrv makes your **user key** (`%LOCALAPPDATA%\XNTsrv\user-key`) beside your X and sound cookies. It encrypts your connections and says they are yours; see [Encryption](../security/00-encryption.md).
 
-3. **Turn WSLg off**, since XNTsrv takes its place. Add this to `%USERPROFILE%\.wslconfig`:
+3. **Set up the bridge services.** The installer's last page offers to **launch the Bridge Service Setup Wizard** (ticked). It asks, page by page:
+   - whether XNTsrv starts when any Windows user logs in (the Session service);
+   - which routes Linux programs may use: **WSL**, and **TCP** for other Linux machines;
+   - for each route, sound, and its encryption: encrypted only (recommended), encrypted or unencrypted, or unencrypted only.
+
+   At **Finish** it applies them, and Windows asks for an administrator's permission. It starts from your current settings (or, the first time, from the recommended ones: Session and WSL on), so run it again any time from the Start menu (**XNTsrv**, **Bridge Service Setup Wizard**). Until you run it, a new install leaves the services off.
+
+4. **Turn WSLg off**, since XNTsrv takes its place. Add this to `%USERPROFILE%\.wslconfig`:
 
    ```ini
    [wsl2]
    guiApplications=false
    ```
 
-4. **Restart WSL** so it picks up both changes:
+5. **Restart WSL** so it picks up both changes:
 
    ```
    wsl --shutdown
