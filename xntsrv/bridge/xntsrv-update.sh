@@ -3,12 +3,15 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/dimmskii/xntsrv/master/xntsrv/bridge/xntsrv-update.sh | sudo bash
 #
-# Honours the same environment variables as xntsrv-install.sh.
+# Honours the same environment variables as xntsrv-install.sh, and keeps the
+# route, host and display the installed bridge was set up with.
 #
 # SPDX-License-Identifier: MIT
 set -eu
 
 BASE_URL=${XNTSRV_BASE_URL:-https://raw.githubusercontent.com/dimmskii/xntsrv/master/xntsrv/bridge}
+# Where xntsrv-install.sh keeps the route it chose.
+SETTINGS=/usr/local/lib/xntsrv/route
 
 die() { printf 'xntsrv-update: %s\n' "$*" >&2; exit 1; }
 
@@ -31,7 +34,16 @@ main() {
     # installed bridge alone.
     fetch "$BASE_URL/xntsrv-uninstall.sh" "$tmp/uninstall.sh"
     fetch "$BASE_URL/xntsrv-install.sh" "$tmp/install.sh"
+    # The uninstall removes the file with the route in it; put it back for
+    # the install to read.
+    if [ -r "$SETTINGS" ]; then
+        cp "$SETTINGS" "$tmp/route"
+    fi
     bash "$tmp/uninstall.sh"
+    if [ -r "$tmp/route" ]; then
+        mkdir -p "$(dirname "$SETTINGS")"
+        cp "$tmp/route" "$SETTINGS"
+    fi
     bash "$tmp/install.sh"
 }
 

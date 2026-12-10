@@ -135,6 +135,35 @@ $started = (Get-Process xntsrv-server -ErrorAction SilentlyContinue | Select-Obj
 while ($started -and ((Get-Date) - $started).TotalSeconds -lt 40) { Start-Sleep -Seconds 1 }
 Check 'server still running after its own clients connected' ($null -ne (Get-Process xntsrv-server -ErrorAction SilentlyContinue))
 Write-Output "server product name: $((Get-Item "$dir\xntsrv-server.exe").VersionInfo.ProductName)"
+
+# Until the condition holds, for at most that many seconds.
+function WaitFor([scriptblock] $condition, [int] $seconds) {
+    foreach ($i in 1..$seconds) { if (& $condition) { return $true }; Start-Sleep -Seconds 1 }
+    return [bool](& $condition)
+}
+
+# The TCP service serves :0 and every display given to a user, each on
+# 6000+N of this computer's network addresses.  A made-up user with display 5
+# stands in for a second user.
+$displays = 'HKLM:\SOFTWARE\XNTsrv\Displays'
+$fake = 'S-1-5-21-0-0-0-4242'
+if (-not (Test-Path $displays)) { New-Item $displays -Force | Out-Null }
+New-ItemProperty $displays -Name $fake -Value 5 -PropertyType DWord -Force | Out-Null
+Start-Service XNTsrvTCP
+$tcpPid = (Get-CimInstance Win32_Service -Filter "Name='XNTsrvTCP'").ProcessId
+function TcpListening([int] $port) { $null -ne (Get-NetTCPConnection -State Listen -LocalPort $port -OwningProcess $tcpPid -ErrorAction SilentlyContinue) }
+Check 'the TCP service listens for display :0 (6000)' (WaitFor { TcpListening 6000 } 15)
+Check 'the TCP service listens for a display given to a user (:5, 6005)' (WaitFor { TcpListening 6005 } 15)
+$ip = (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -ne '127.0.0.1' -and $_.AddressState -eq 'Preferred' -and $_.IPAddress -notlike '169.254.*' } | Select-Object -First 1).IPAddress
+if ($ip) {
+    $env:XAUTHORITY = Join-Path $env:LOCALAPPDATA 'XNTsrv\Xauthority'
+    $info = & "$dir\xwininfo.exe" -root -display "${ip}:0" 2>&1 | Out-String
+    Check "an X client reaches the server through the TCP service at ${ip}:0" ($info -match 'Width: \d+')
+} else {
+    Write-Output 'skipped the TCP relay check: no network address'
+}
+Stop-Service XNTsrvTCP
+Remove-ItemProperty $displays -Name $fake
 # The log is XNTsrv.0.log from a build of this repository, VCXSrv.0.log from the upstream release.
 foreach ($log in 'XNTsrv.0.log', 'VCXSrv.0.log') {
     if (Test-Path "$env:TEMP\$log") { Write-Output "--- $log"; Get-Content "$env:TEMP\$log" -Tail 15 }
@@ -142,15 +171,32 @@ foreach ($log in 'XNTsrv.0.log', 'VCXSrv.0.log') {
 
 # The Session service owns the servers it starts: it starts them again when
 # they end, and ends them when it stops.
-function WaitFor([scriptblock] $condition, [int] $seconds) {
-    foreach ($i in 1..$seconds) { if (& $condition) { return $true }; Start-Sleep -Seconds 1 }
-    return [bool](& $condition)
-}
 function ServerIds { @(Get-Process xntsrv-server -ErrorAction SilentlyContinue | ForEach-Object { $_.Id }) }
+# The server's process ID when exactly one runs, else $null.  Read once, so a
+# server ending between two looks cannot leave an empty list to index.
+function OneServer { $ids = ServerIds; if (@($ids).Count -eq 1) { @($ids)[0] } else { $null } }
 if ($byService) {
     $first = Get-Process xntsrv-server | Select-Object -First 1
+
+    # It gave the user a display of their own, kept under their SID; the only
+    # user here gets the first one.
+    $owner = (Get-CimInstance Win32_Process -Filter "ProcessId=$($first.Id)" | Invoke-CimMethod -MethodName GetOwnerSid).Sid
+    $given = (Get-ItemProperty 'HKLM:\SOFTWARE\XNTsrv\Displays' -ErrorAction SilentlyContinue).$owner
+    Check "the Session service gave the logged-in user a display (:$given)" ($given -eq 0)
+
+    # Starting XNTsrv again in the same session (the Start menu, say) finds
+    # the display already served there and leaves it be.
+    if ((Get-Process -Id $PID).SessionId -eq $first.SessionId) {
+        & "$dir\xntsrv.exe"
+        $again = $LASTEXITCODE
+        Start-Sleep -Seconds 5
+        Check 'a second start in the same session exits 0 and adds no server' ($again -eq 0 -and (OneServer) -eq $first.Id)
+    } else {
+        Write-Output 'skipped the second-start check: the server runs in another session than this test'
+    }
+
     Stop-Process -Id $first.Id -Force
-    Check 'the Session service starts the server again after it ends' (WaitFor { (ServerIds).Count -eq 1 -and (ServerIds)[0] -ne $first.Id } 30)
+    Check 'the Session service starts the server again after it ends' (WaitFor { $id = OneServer; $null -ne $id -and $id -ne $first.Id } 30)
 
     Stop-Service XNTsrvSession
     Check 'stopping the Session service ends the server and its helpers' (WaitFor {
@@ -167,7 +213,7 @@ if ($byService) {
     if ($own -and $own.SessionId -eq $first.SessionId) {
         Start-Service XNTsrvSession
         Start-Sleep -Seconds 8
-        Check 'the Session service leaves a server it did not start alone' ((ServerIds).Count -eq 1 -and (ServerIds)[0] -eq $own.Id)
+        Check 'the Session service leaves a server it did not start alone' ((OneServer) -eq $own.Id)
     } else {
         Write-Output 'skipped the left-alone check: a server started here runs in another session than the service uses'
         Start-Service XNTsrvSession

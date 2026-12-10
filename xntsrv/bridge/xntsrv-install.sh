@@ -1,7 +1,21 @@
 #!/bin/bash
-# Installs the XNTsrv bridge inside a WSL distribution or a VMware Linux guest.
+# Installs the XNTsrv bridge inside a WSL distribution, or any other Linux
+# machine that reaches Windows over the network (a VMware guest, for one).
 #
 #   curl -fsSL https://raw.githubusercontent.com/dimmskii/xntsrv/master/xntsrv/bridge/xntsrv-install.sh | sudo bash
+#
+# Routes:
+#   vsock  WSL 2: the Hyper-V socket, carried by the XNTsrv WSL service, which
+#          sends each WSL VM to its own Windows user's display.
+#   tcp    Everything else, VMware guests included: the network, carried by
+#          the XNTsrv TCP service.  A Windows user's display N is on port
+#          6000+N, its sound on 4713+N.  The script looks for the Windows
+#          computer at the default gateway and at the first address of each
+#          network this machine is on, or is told with XNTSRV_HOST.
+#          (VMware's own socket, VMCI, is broken for now: TODO item 10.)
+#
+# The route, host and display are remembered in /usr/local/lib/xntsrv/route,
+# so running this again, or xntsrv-update.sh, keeps them.
 #
 # It installs:
 #   /usr/local/lib/xntsrv/xntsrv-bridge       the forwarder
@@ -25,12 +39,20 @@
 #                 for example XNTSRV_BRIDGE_ARGS=/tmp/.X11-unix/X1=vsock:2:106000
 #   Xauthority    the X authentication cookie, and
 #   pulse-cookie  the audio one, where they cannot be read straight from
-#                 Windows (VMware guests)
+#                 Windows (guests other than WSL)
 #
 # Environment:
 #   XNTSRV_BASE_URL  where to fetch the other files from (default: this repository)
-#   XNTSRV_FORCE=1   install even when this is neither WSL 2 nor a VMware guest
-#   XNTSRV_AUDIO=no  leave audio out
+#   XNTSRV_ROUTE     vsock or tcp (default: vsock under WSL 2, else tcp); when
+#                    given, the checks that this machine suits it are skipped
+#   XNTSRV_HOST      tcp: the Windows computer's address (default: found)
+#   XNTSRV_DISPLAY   tcp: the Windows user's display number (default 0); the
+#                    XNTsrv Session service gives the first user to log on :0,
+#                    the next :1, and so on (HKLM\SOFTWARE\XNTsrv\Displays)
+#   XNTSRV_AUDIO     yes or no: send sound to Windows or not.  By default yes,
+#                    unless this machine has a sound card of its own (a VMware
+#                    guest's emulated one, say), which it then keeps using.
+#                    Kept, when given, like the route.
 #
 # SPDX-License-Identifier: MIT
 set -eu
@@ -48,15 +70,35 @@ LOCAL_COOKIE=/etc/xntsrv/Xauthority
 LOCAL_PULSE_COOKIE=/etc/xntsrv/pulse-cookie
 FONTS_CONF=/etc/fonts/conf.d/99-xntsrv-windows-fonts.conf
 ALSA_CONF=/etc/alsa/conf.d/99-xntsrv-pulse.conf
-# The vsock ports XNTsrv's services listen on (CID 2 is the host).
-X_TARGET=vsock:2:106000
-AUDIO_TARGET=vsock:2:104713
+SETTINGS=$LIBDIR/route
+# The vsock ports the XNTsrv WSL service listens on (CID 2 is the host).
+VSOCK_X_PORT=106000
+VSOCK_AUDIO_PORT=104713
+# The XNTsrv TCP service's ports for display 0; display N adds N.
+TCP_X_PORT=6000
+TCP_AUDIO_PORT=4713
+MAX_DISPLAY=63
+# Set by choose_route.
+ROUTE=''
+HOST=''
+DISPLAY_NUMBER=0
+X_TARGET=''
+AUDIO_TARGET=''
 # Where programs find the audio server: under the service's runtime
 # directory, or, with no systemd, where a bridge started at login can create it.
 PULSE_SOCKET_SYSTEMD=/run/xntsrv/pulse/native
 PULSE_SOCKET_LOGIN=/tmp/.xntsrv-pulse/native
 
-audio_wanted() { [ "${XNTSRV_AUDIO:-yes}" != no ]; }
+# A sound card ALSA can play to here.  WSL has none.
+has_sound_card() { grep -q '^ *[0-9]' /proc/asound/cards 2>/dev/null; }
+
+audio_wanted() {
+    case ${XNTSRV_AUDIO:-} in
+        yes) return 0 ;;
+        no) return 1 ;;
+        *) ! has_sound_card ;;
+    esac
+}
 
 say() { printf 'xntsrv-install: %s\n' "$*"; }
 die() { printf 'xntsrv-install: %s\n' "$*" >&2; exit 1; }
@@ -77,6 +119,120 @@ quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 is_wsl() { grep -qi microsoft /proc/version 2>/dev/null; }
 is_vmware() { grep -qi vmware /sys/class/dmi/id/sys_vendor 2>/dev/null; }
 has_systemd() { [ -d /run/systemd/system ]; }
+
+# The settings an earlier install chose, as defaults for whichever of
+# XNTSRV_ROUTE, XNTSRV_HOST and XNTSRV_DISPLAY are not given now.
+load_settings() {
+    [ -r "$SETTINGS" ] || return 0
+    while IFS='=' read -r name value; do
+        case $name in
+            XNTSRV_ROUTE) XNTSRV_ROUTE=${XNTSRV_ROUTE:-$value} ;;
+            XNTSRV_HOST) XNTSRV_HOST=${XNTSRV_HOST:-$value} ;;
+            XNTSRV_DISPLAY) XNTSRV_DISPLAY=${XNTSRV_DISPLAY:-$value} ;;
+            XNTSRV_AUDIO) XNTSRV_AUDIO=${XNTSRV_AUDIO:-$value} ;;
+        esac
+    done <"$SETTINGS"
+}
+
+save_settings() {
+    mkdir -p "$LIBDIR"
+    {
+        echo '# Written by xntsrv-install.sh: the route it chose, kept by xntsrv-update.sh.'
+        echo "XNTSRV_ROUTE=$ROUTE"
+        if [ "$ROUTE" = tcp ]; then
+            echo "XNTSRV_HOST=$HOST"
+            echo "XNTSRV_DISPLAY=$DISPLAY_NUMBER"
+        fi
+        case ${XNTSRV_AUDIO:-} in
+            yes|no) echo "XNTSRV_AUDIO=$XNTSRV_AUDIO" ;;
+        esac
+    } >"$SETTINGS"
+    chmod 0644 "$SETTINGS"
+}
+
+# True if something accepts connections at host $1, port $2, within 2 seconds.
+answers() { timeout 2 bash -c 'exec 3<>"/dev/tcp/$1/$2"' _ "$1" "$2" 2>/dev/null; }
+
+# Where the Windows computer may be: the default gateway (WSL, and most
+# virtual machines' NAT), and the first address of each network this machine
+# is on (VMware gives the host .1 on its NAT and host-only networks); never
+# this machine's own addresses, where a local X server may answer.
+host_candidates() {
+    command -v ip >/dev/null 2>&1 || return 0
+    {
+        ip -4 route show default 2>/dev/null | awk '$2 == "via" { print $3 }'
+        ip -4 -o addr show scope global 2>/dev/null | awk '{ print $4 }' | while IFS=/ read -r addr prefix; do
+            [ -n "$prefix" ] && [ "$prefix" -le 30 ] || continue
+            IFS=. read -r a b c d <<<"$addr"
+            n=$(( ((a << 24 | b << 16 | c << 8 | d) & (0xffffffff << (32 - prefix)) & 0xffffffff) + 1 ))
+            printf '%d.%d.%d.%d\n' $((n >> 24 & 255)) $((n >> 16 & 255)) $((n >> 8 & 255)) $((n & 255))
+        done
+    } | awk -v own="$(ip -4 -o addr show 2>/dev/null | awk '{ sub("/.*", "", $4); print $4 }' | tr '\n' ' ')" '
+        BEGIN { n = split(own, a, " "); for (i = 1; i <= n; i++) seen[a[i]] = 1 }
+        !seen[$0]++'
+}
+
+# The first candidate where XNTsrv TCP answers for this display.
+find_host() {
+    port=$((TCP_X_PORT + DISPLAY_NUMBER))
+    for candidate in $(host_candidates); do
+        if answers "$candidate" "$port"; then
+            printf '%s' "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Decide how the bridge reaches Windows, and check this machine suits it.
+choose_route() {
+    load_settings
+    ROUTE=${XNTSRV_ROUTE:-}
+    if [ -n "$ROUTE" ]; then
+        :
+    elif is_wsl; then
+        ROUTE=vsock
+        [ -e /dev/vsock ] || die "no /dev/vsock here; WSL 1 is not supported, convert the distribution to WSL 2"
+        if [ -S /mnt/wslg/.X11-unix/X0 ]; then
+            die "WSLg is active and owns display :0. Turn it off: add 'guiApplications=false' under [wsl2] in %USERPROFILE%\\.wslconfig on Windows, run 'wsl --shutdown', and run this again"
+        fi
+    # Broken for now, so never chosen by itself (TODO item 10): VMware's own
+    # socket (VMCI), which Linux reaches as the same vsock address as WSL.
+    # VMware guests take the tcp route below meanwhile.
+    # elif is_vmware; then
+    #     ROUTE=vsock
+    #     [ -e /dev/vsock ] || die "no /dev/vsock here; install open-vm-tools so that the VMware socket driver is loaded"
+    else
+        ROUTE=tcp
+    fi
+
+    case $ROUTE in
+        vsock)
+            X_TARGET=vsock:2:$VSOCK_X_PORT
+            AUDIO_TARGET=vsock:2:$VSOCK_AUDIO_PORT
+            ;;
+        tcp)
+            DISPLAY_NUMBER=${XNTSRV_DISPLAY:-0}
+            case $DISPLAY_NUMBER in
+                ''|*[!0-9]*) die "XNTSRV_DISPLAY must be a display number, 0 to $MAX_DISPLAY" ;;
+            esac
+            DISPLAY_NUMBER=$((10#$DISPLAY_NUMBER))
+            [ "$DISPLAY_NUMBER" -le "$MAX_DISPLAY" ] || die "XNTSRV_DISPLAY must be a display number, 0 to $MAX_DISPLAY"
+            HOST=${XNTSRV_HOST:-}
+            if [ -z "$HOST" ]; then
+                say "looking for XNTsrv TCP on the network (display :$DISPLAY_NUMBER, port $((TCP_X_PORT + DISPLAY_NUMBER)))"
+                HOST=$(find_host) || die "XNTsrv TCP does not answer at any address tried ($(host_candidates | tr '\n' ' ')). On Windows, start the XNTsrv TCP service in services.msc and run this again, or name the Windows computer: ... | sudo env XNTSRV_HOST=192.168.x.y bash (add XNTSRV_DISPLAY=N if your Windows user's display is not :0)"
+            fi
+            case $HOST in
+                *[!A-Za-z0-9.:_-]*) die "XNTSRV_HOST is not a host name or address: $HOST" ;;
+            esac
+            X_TARGET=tcp:$HOST:$((TCP_X_PORT + DISPLAY_NUMBER))
+            AUDIO_TARGET=tcp:$HOST:$((TCP_AUDIO_PORT + DISPLAY_NUMBER))
+            ;;
+        *) die "XNTSRV_ROUTE must be vsock or tcp" ;;
+    esac
+    say "route: $ROUTE (X to $X_TARGET)"
+}
 
 # Prints the distribution family: debian, fedora, suse, arch, alpine or unknown.
 distro_family() {
@@ -228,10 +384,16 @@ install_profile() {
         fi
         echo 'fi'
         if audio_wanted; then
-            # PULSE_SERVER set already, or a sound server of this session's
-            # own (a desktop guest's PipeWire or PulseAudio): leave it be.
-            echo '# Audio: to the XNTsrv audio server on Windows, unless this session has its own.'
-            echo "if [ -z \"\${PULSE_SERVER:-}\" ] && ! [ -S \"\${XDG_RUNTIME_DIR:-/nonexistent}/pulse/native\" ]; then"
+            # PULSE_SERVER set already: leave it be.  A sound server of this
+            # session's own (a desktop guest's PipeWire or PulseAudio) is
+            # left be too, unless XNTSRV_AUDIO=yes asked for Windows.
+            if [ "${XNTSRV_AUDIO:-}" = yes ]; then
+                echo '# Audio: to the XNTsrv audio server on Windows (XNTSRV_AUDIO=yes), even past a sound server of this session.'
+                echo "if [ -z \"\${PULSE_SERVER:-}\" ]; then"
+            else
+                echo '# Audio: to the XNTsrv audio server on Windows, unless this session has its own.'
+                echo "if [ -z \"\${PULSE_SERVER:-}\" ] && ! [ -S \"\${XDG_RUNTIME_DIR:-/nonexistent}/pulse/native\" ]; then"
+            fi
             echo "    export PULSE_SERVER=unix:$pulse_socket"
             echo '    if [ -z "${PULSE_COOKIE:-}" ]; then'
             if [ -n "$cookie" ]; then
@@ -361,25 +523,22 @@ install_audio() {
 main() {
     [ "$(id -u)" = 0 ] || die "this needs root; run it with sudo"
 
-    if [ "${XNTSRV_FORCE:-}" = 1 ]; then
-        :
-    elif is_wsl; then
-        [ -e /dev/vsock ] || die "no /dev/vsock here; WSL 1 is not supported, convert the distribution to WSL 2"
-        if [ -S /mnt/wslg/.X11-unix/X0 ]; then
-            die "WSLg is active and owns display :0. Turn it off: add 'guiApplications=false' under [wsl2] in %USERPROFILE%\\.wslconfig on Windows, run 'wsl --shutdown', and run this again"
-        fi
-    elif is_vmware; then
-        [ -e /dev/vsock ] || die "no /dev/vsock here; install open-vm-tools so that the VMware socket driver is loaded"
-    else
-        die "this is neither WSL 2 nor a VMware guest; nothing else is supported yet (XNTSRV_FORCE=1 overrides)"
-    fi
-
+    choose_route
+    case ${XNTSRV_AUDIO:-} in
+        ''|yes|no) ;;
+        *) die "XNTSRV_AUDIO must be yes or no" ;;
+    esac
     stop_existing
     install_binary
+    save_settings
     install_profile
     install_fonts
     if audio_wanted; then
         install_audio
+    else
+        # Sound left out now, perhaps not before: ALSA programs go back to
+        # this machine's own sound devices.
+        rm -f "$ALSA_CONF"
     fi
     if has_systemd; then
         install_service
@@ -387,11 +546,16 @@ main() {
     else
         say "no systemd here: the bridge starts with your next login shell (log: ~/.cache/xntsrv-bridge.log)"
     fi
-    if is_vmware && ! is_wsl; then
-        say "on Windows, start the XNTsrv VMware service (services.msc) as well as XNTsrv itself"
+    if [ "$ROUTE" = tcp ]; then
+        say "on Windows, the XNTsrv TCP service must be running (services.msc; set it to Automatic to keep it)"
+        if audio_wanted; then
+            say "for sound over the network, set the Audio value (REG_DWORD, 1) under HKLM\\SOFTWARE\\XNTsrv\\TCP on Windows"
+        fi
     fi
     if audio_wanted; then
         say "audio: programs reach XNTsrv's audio server on Windows (check from a new terminal with: pactl info)"
+    elif [ -z "${XNTSRV_AUDIO:-}" ]; then
+        say "audio: left to this machine's own sound card (XNTSRV_AUDIO=yes sends it to Windows instead)"
     fi
     say "done. Start XNTsrv on Windows, open a new terminal, and run a graphical program."
 }

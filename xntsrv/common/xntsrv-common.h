@@ -40,15 +40,22 @@ const ServiceInfo kServices[] = {
       L"Carries connections from the network to the XNTsrv X server. Not started unless you start it. "
       L"Listens on every network address of this computer, or only on the addresses and adapter names "
       L"listed in HKLM\\SOFTWARE\\XNTsrv\\TCP, value Listen." },
+    /* Taken out while the VMware (VMCI) route is broken: the guest's
+     * connection is refused (EINVAL, "Could not attach to queue pair with
+     * -10") and it is unknown which VMware, driver or Windows versions are at
+     * fault (TODO item 10).  VMware guests use XNTsrv TCP meanwhile.  The
+     * code is kept, switched off, in xntsrv-service.cpp.
     { L"XNTsrvVMware", L"vmware", L"XNTsrv VMware", false,
       L"Carries connections from VMware virtual machines on this computer to the XNTsrv X server over the "
       L"VMware (VMCI) socket. Not started unless you start it. Needs VMware Workstation or Player installed." },
+     */
     { L"XNTsrvSession", L"session", L"XNTsrv Session", true,
       L"Runs the XNTsrv X server for each user while they are logged in, and starts it again if it ends. "
       L"Stopping this service closes the servers it started, and the Linux programs shown on them." },
 };
-/* Services earlier versions installed; removed on register and unregister. */
-const wchar_t *const kRetiredServices[] = { L"XNTsrv" };
+/* Services earlier versions installed; removed on register and unregister.
+ * XNTsrvVMware returns to kServices when the VMware route works. */
+const wchar_t *const kRetiredServices[] = { L"XNTsrv", L"XNTsrvVMware" };
 
 /* The X server's TCP port is this plus the display number. */
 const unsigned kXBasePort = 6000;
@@ -158,69 +165,6 @@ inline std::wstring ProgramDir()
     std::wstring path(self, len);
     size_t slash = path.find_last_of(L"\\/");
     return slash == std::wstring::npos ? L"." : path.substr(0, slash);
-}
-
-/* Ask the Host Compute Service for the running WSL utility VM.  Windows only
- * answers this for administrators and services.  Returns a braced GUID, or an empty
- * string with the reason in *detail. */
-inline std::wstring FindWslVmId(std::wstring *detail)
-{
-    typedef void *HCS_OPERATION;
-    typedef HCS_OPERATION(WINAPI *CreateOperationFn)(const void *, void *);
-    typedef HRESULT(WINAPI *EnumerateFn)(PCWSTR, HCS_OPERATION);
-    typedef HRESULT(WINAPI *WaitFn)(HCS_OPERATION, DWORD, PWSTR *);
-    typedef void(WINAPI *CloseFn)(HCS_OPERATION);
-
-    std::wstring id;
-    HMODULE dll = LoadLibraryExW(L"computecore.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
-    if (!dll) {
-        *detail = L"computecore.dll is not available (is the Virtual Machine Platform installed?)";
-        return id;
-    }
-
-    CreateOperationFn create = (CreateOperationFn)(void *)GetProcAddress(dll, "HcsCreateOperation");
-    EnumerateFn enumerate = (EnumerateFn)(void *)GetProcAddress(dll, "HcsEnumerateComputeSystems");
-    WaitFn wait = (WaitFn)(void *)GetProcAddress(dll, "HcsWaitForOperationResult");
-    CloseFn close = (CloseFn)(void *)GetProcAddress(dll, "HcsCloseOperation");
-
-    if (create && enumerate && wait && close) {
-        HCS_OPERATION op = create(NULL, NULL);
-        PWSTR doc = NULL;
-        HRESULT hr = op ? enumerate(L"{\"Owners\":[\"WSL\"]}", op) : E_OUTOFMEMORY;
-
-        if (SUCCEEDED(hr))
-            hr = wait(op, 5000, &doc);
-        if (FAILED(hr)) {
-            *detail = L"the Host Compute Service refused the query (" + Hex((DWORD)hr) + L")";
-            /* 0x8037011B is HCS_E_ACCESS_DENIED. */
-            if (hr == E_ACCESSDENIED || hr == (HRESULT)0x8037011BL)
-                *detail += L"; listing VMs needs administrator rights";
-        } else if (doc) {
-            /* The result is a JSON array of systems; take the first one's
-             * RuntimeId (the VM's Hyper-V socket address), else its Id. */
-            std::wstring json = doc;
-            for (const wchar_t *key : { L"\"RuntimeId\":\"", L"\"Id\":\"" }) {
-                size_t pos = json.find(key);
-                if (pos == std::wstring::npos)
-                    continue;
-                std::wstring guid = L"{" + json.substr(pos + wcslen(key), 36) + L"}";
-                if (IsGuid(guid)) {
-                    id = guid;
-                    break;
-                }
-            }
-            if (id.empty())
-                *detail = L"no WSL VM is running";
-        }
-        if (doc)
-            LocalFree(doc);
-        if (op)
-            close(op);
-    } else {
-        *detail = L"computecore.dll lacks the expected functions";
-    }
-    FreeLibrary(dll);
-    return id;
 }
 
 } /* namespace xnt */

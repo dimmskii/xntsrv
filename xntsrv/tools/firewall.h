@@ -16,6 +16,8 @@
  */
 #pragma once
 
+#include "../common/displays.h"
+
 #include <objbase.h>
 #include <oleauto.h>
 #include <netfw.h>
@@ -67,7 +69,10 @@ static inline HRESULT SetFirewallRules(const std::wstring &dir)
             rule->put_Direction(NET_FW_RULE_DIR_IN);
             rule->put_Profiles(NET_FW_PROFILE2_ALL);
             if (spec.allow) {
-                std::wstring ports = std::to_wstring(xnt::kXBasePort) + L"," + std::to_wstring(xnt::kAudioPort);
+                /* Every display's X and audio ports. */
+                std::wstring ports = std::to_wstring(xnt::XPort(0)) + L"-" + std::to_wstring(xnt::XPort(xnt::kMaxDisplay)) +
+                                     L"," + std::to_wstring(xnt::AudioPort(0)) + L"-" +
+                                     std::to_wstring(xnt::AudioPort(xnt::kMaxDisplay));
                 BSTR port = SysAllocString(ports.c_str());
                 BSTR remote = SysAllocString(L"LocalSubnet");
                 rule->put_Protocol(NET_FW_IP_PROTOCOL_TCP);
