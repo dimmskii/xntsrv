@@ -31,9 +31,10 @@ on:
 permissions:
   contents: read
 
-# A newer push to the same branch makes an older build pointless.
+# A newer push to the same branch makes an older build pointless.  The
+# workflow's name keeps a release run's build (named "release") apart.
 concurrency:
-  group: server-${{ github.head_ref || github.ref_name }}
+  group: server-${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
