@@ -55,8 +55,13 @@ foreach ($attempt in 1..15) {
         $reply = (New-Object IO.StreamReader($client.GetStream())).ReadLine()
         if ($null -eq $reply) { $reply = '(closed)' }
     } catch {
-        $reply = if ($_.Exception.InnerException -is [Net.Sockets.SocketException] -and
-            $_.Exception.InnerException.SocketErrorCode -eq 'ConnectionReset') { '(closed)' } else { "error: $($_.Exception.Message)" }
+        # A reset (the service closing at once) comes wrapped, a SocketException
+        # inside an IOException inside PowerShell's own.
+        $reset = $false
+        for ($e = $_.Exception; $e; $e = $e.InnerException) {
+            if ($e -is [Net.Sockets.SocketException] -and $e.SocketErrorCode -eq 'ConnectionReset') { $reset = $true }
+        }
+        $reply = if ($reset) { '(closed)' } else { "error: $($_.Exception.Message)" }
     } finally {
         if ($client) { $client.Close() }
     }
