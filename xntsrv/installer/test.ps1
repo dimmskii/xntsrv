@@ -172,6 +172,9 @@ foreach ($log in 'XNTsrv.0.log', 'VCXSrv.0.log') {
 # The Session service owns the servers it starts: it starts them again when
 # they end, and ends them when it stops.
 function ServerIds { @(Get-Process xntsrv-server -ErrorAction SilentlyContinue | ForEach-Object { $_.Id }) }
+# The server's process ID when exactly one runs, else $null.  Read once, so a
+# server ending between two looks cannot leave an empty list to index.
+function OneServer { $ids = ServerIds; if (@($ids).Count -eq 1) { @($ids)[0] } else { $null } }
 if ($byService) {
     $first = Get-Process xntsrv-server | Select-Object -First 1
 
@@ -187,13 +190,13 @@ if ($byService) {
         & "$dir\xntsrv.exe"
         $again = $LASTEXITCODE
         Start-Sleep -Seconds 5
-        Check 'a second start in the same session exits 0 and adds no server' ($again -eq 0 -and (ServerIds).Count -eq 1 -and (ServerIds)[0] -eq $first.Id)
+        Check 'a second start in the same session exits 0 and adds no server' ($again -eq 0 -and (OneServer) -eq $first.Id)
     } else {
         Write-Output 'skipped the second-start check: the server runs in another session than this test'
     }
 
     Stop-Process -Id $first.Id -Force
-    Check 'the Session service starts the server again after it ends' (WaitFor { (ServerIds).Count -eq 1 -and (ServerIds)[0] -ne $first.Id } 30)
+    Check 'the Session service starts the server again after it ends' (WaitFor { $id = OneServer; $null -ne $id -and $id -ne $first.Id } 30)
 
     Stop-Service XNTsrvSession
     Check 'stopping the Session service ends the server and its helpers' (WaitFor {
@@ -210,7 +213,7 @@ if ($byService) {
     if ($own -and $own.SessionId -eq $first.SessionId) {
         Start-Service XNTsrvSession
         Start-Sleep -Seconds 8
-        Check 'the Session service leaves a server it did not start alone' ((ServerIds).Count -eq 1 -and (ServerIds)[0] -eq $own.Id)
+        Check 'the Session service leaves a server it did not start alone' ((OneServer) -eq $own.Id)
     } else {
         Write-Output 'skipped the left-alone check: a server started here runs in another session than the service uses'
         Start-Service XNTsrvSession
