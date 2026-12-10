@@ -1,5 +1,5 @@
 /*
- * Copyright 2021-2024 The OpenSSL Project Authors. All Rights Reserved.
+ * Copyright 2021-2026 The OpenSSL Project Authors. All Rights Reserved.
  *
  * Licensed under the Apache License 2.0 (the "License").  You may not use
  * this file except in compliance with the License.  You can obtain a copy
@@ -65,8 +65,7 @@ static int test_acert_sign(void)
     if (!TEST_ptr(acert = PEM_read_bio_X509_ACERT(bp, NULL, NULL, NULL)))
         goto err;
 
-    if (!TEST_int_gt(X509_ACERT_sign(acert, pkey, EVP_sha256()), 0) ||
-        !TEST_int_eq(X509_ACERT_verify(acert, pkey), 1))
+    if (!TEST_int_gt(X509_ACERT_sign(acert, pkey, EVP_sha256()), 0) || !TEST_int_eq(X509_ACERT_verify(acert, pkey), 1))
         goto err;
 
     ret = 1;
@@ -80,29 +79,29 @@ err:
 
 /* IetfAttrSyntax structure with one value */
 static const unsigned char attr_syntax_single[] = {
-  0x30, 0x15, 0xa0, 0x09, 0x86, 0x07, 0x54, 0x65, 0x73, 0x74, 0x76, 0x61,
-  0x6c, 0x30, 0x08, 0x0c, 0x06, 0x67, 0x72, 0x6f, 0x75, 0x70, 0x31
+    0x30, 0x15, 0xa0, 0x09, 0x86, 0x07, 0x54, 0x65, 0x73, 0x74, 0x76, 0x61,
+    0x6c, 0x30, 0x08, 0x0c, 0x06, 0x67, 0x72, 0x6f, 0x75, 0x70, 0x31
 };
 
 /* IetfAttrSyntax structure with multiple values of the same type */
 static const unsigned char attr_syntax_multiple[] = {
-  0x30, 0x1d, 0x30, 0x1b, 0x0c, 0x07, 0x67, 0x72, 0x6f, 0x75, 0x70, 0x20,
-  0x31, 0x0c, 0x07, 0x67, 0x72, 0x6f, 0x75, 0x70, 0x20, 0x32, 0x0c, 0x07,
-  0x67, 0x72, 0x6f, 0x75, 0x70, 0x20, 0x33
+    0x30, 0x1d, 0x30, 0x1b, 0x0c, 0x07, 0x67, 0x72, 0x6f, 0x75, 0x70, 0x20,
+    0x31, 0x0c, 0x07, 0x67, 0x72, 0x6f, 0x75, 0x70, 0x20, 0x32, 0x0c, 0x07,
+    0x67, 0x72, 0x6f, 0x75, 0x70, 0x20, 0x33
 };
 
 /* IetfAttrSyntax structure with multiple values of different types */
 static const unsigned char attr_syntax_diff_type[] = {
-  0x30, 0x11, 0x30, 0x0f, 0x04, 0x08, 0x64, 0x65, 0x61, 0x64, 0x63, 0x6f,
-  0x64, 0x65, 0x0c, 0x03, 0x61, 0x61, 0x61
+    0x30, 0x11, 0x30, 0x0f, 0x04, 0x08, 0x64, 0x65, 0x61, 0x64, 0x63, 0x6f,
+    0x64, 0x65, 0x0c, 0x03, 0x61, 0x61, 0x61
 };
 
 /* IetfAttrSyntax structure with an invalid/unsupported value type */
 static const unsigned char attr_syntax_invalid_type[] = {
-  0x30, 0x05, 0x30, 0x03, 0x02, 0x01, 0x0a
+    0x30, 0x05, 0x30, 0x03, 0x02, 0x01, 0x0a
 };
 
-#define ADD_TEST_DATA(x, valid) {x, sizeof(x), valid}
+#define ADD_TEST_DATA(x, valid) { x, sizeof(x), valid }
 
 struct ietf_type_test_data {
     const unsigned char *data;
@@ -133,11 +132,11 @@ static int test_object_group_attr(int idx)
     ias = d2i_OSSL_IETF_ATTR_SYNTAX(NULL, &p, test->len);
 
     if ((test->valid && !TEST_ptr(ias))
-            || (!test->valid && !TEST_ptr_null(ias)))
+        || (!test->valid && !TEST_ptr_null(ias)))
         goto done;
 
     if (ias != NULL
-            && !TEST_int_eq(OSSL_IETF_ATTR_SYNTAX_print(bout, ias, 4), 1)) {
+        && !TEST_int_eq(OSSL_IETF_ATTR_SYNTAX_print(bout, ias, 4), 1)) {
         OSSL_IETF_ATTR_SYNTAX_free(ias);
         goto done;
     }
@@ -147,6 +146,51 @@ static int test_object_group_attr(int idx)
 done:
     OSSL_IETF_ATTR_SYNTAX_free(ias);
     BIO_free(bout);
+    return ret;
+}
+
+/*
+ * AttributeCertificateInfo whose AttCertIssuer uses the v1Form branch of the
+ * CHOICE (a plain SEQUENCE OF GeneralName holding one dNSName).
+ */
+static const unsigned char acert_v1_issuer[] = {
+    0x30, 0x60, 0x30, 0x4c, 0x02, 0x01, 0x01, 0x30, 0x00, 0x30, 0x0d, 0x82,
+    0x0b, 0x65, 0x78, 0x61, 0x6d, 0x70, 0x6c, 0x65, 0x2e, 0x63, 0x6f, 0x6d,
+    0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01,
+    0x0b, 0x05, 0x00, 0x02, 0x01, 0x01, 0x30, 0x22, 0x18, 0x0f, 0x31, 0x39,
+    0x37, 0x30, 0x30, 0x31, 0x30, 0x31, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30,
+    0x5a, 0x18, 0x0f, 0x31, 0x39, 0x37, 0x31, 0x30, 0x31, 0x30, 0x31, 0x30,
+    0x30, 0x30, 0x30, 0x30, 0x30, 0x5a, 0x30, 0x00, 0x30, 0x0d, 0x06, 0x09,
+    0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b, 0x05, 0x00, 0x03,
+    0x01, 0x00
+};
+
+/*
+ * Setting the issuer name on a decoded certificate whose issuer used the
+ * v1Form branch must not treat the v1Form stack as a v2Form.
+ */
+static int test_set1_issuerName_v1form(void)
+{
+    int ret = 0;
+    X509_ACERT *acert = NULL;
+    X509_NAME *name = NULL;
+    const X509_NAME *got;
+    const unsigned char *p = acert_v1_issuer;
+
+    if (!TEST_ptr(acert = d2i_X509_ACERT(NULL, &p, (long)sizeof(acert_v1_issuer)))
+        || !TEST_ptr_null(X509_ACERT_get0_issuerName(acert))
+        || !TEST_ptr(name = X509_NAME_new())
+        || !TEST_true(X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC,
+            (unsigned char *)"test", -1, -1, 0))
+        || !TEST_true(X509_ACERT_set1_issuerName(acert, name))
+        || !TEST_ptr(got = X509_ACERT_get0_issuerName(acert))
+        || !TEST_int_eq(X509_NAME_cmp(got, name), 0))
+        goto done;
+
+    ret = 1;
+done:
+    X509_NAME_free(name);
+    X509_ACERT_free(acert);
     return ret;
 }
 
@@ -169,6 +213,7 @@ int setup_tests(void)
     ADD_ALL_TESTS(test_print_acert, cnt);
     ADD_TEST(test_acert_sign);
     ADD_ALL_TESTS(test_object_group_attr, OSSL_NELEM(ietf_syntax_tests));
+    ADD_TEST(test_set1_issuerName_v1form);
 
     return 1;
 }
