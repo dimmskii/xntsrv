@@ -29,6 +29,9 @@ if exist "%BUILD%" rmdir /s /q "%BUILD%"
 mkdir "%BUILD%" || exit /b 1
 cd /d "%BUILD%"
 perl.exe "%SRC%\Configure" VC-WIN64A no-shared no-tests no-docs no-apps no-module no-engine no-dso no-legacy no-quic no-async --prefix="%PREFIX%" --openssldir="%PREFIX%\ssl" --libdir=lib || exit /b 1
+rem Parallel compilers share one debug-information file (ossl_static.pdb):
+rem /FS lets them, through the CL variable cl.exe reads.
+set CL=/FS
 set MAKE=nmake.exe
 where jom.exe >nul 2>nul && set MAKE=jom.exe /J%JOBS%
 %MAKE% build_libs || exit /b 1
