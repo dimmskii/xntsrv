@@ -54,6 +54,10 @@ installed install
 audio_installed install
 check 'install: X over vsock' unit_has '/tmp/.X11-unix/X0=vsock:2:106000'
 check 'install: route saved' grep -qx 'XNTSRV_ROUTE=vsock' /usr/local/lib/xntsrv/route
+session=$(mktemp -d)
+python3 -c "import socket,os; os.makedirs('$session/pulse'); socket.socket(socket.AF_UNIX).bind('$session/pulse/native')"
+check 'install: a session sound server is left alone' env -i XDG_RUNTIME_DIR="$session" sh -c \
+    '. /etc/profile.d/xntsrv.sh; [ -z "${PULSE_SERVER:-}" ]'
 piped xntsrv-install.sh
 installed "install again"
 audio_installed "install again"
@@ -72,6 +76,11 @@ piped xntsrv-update.sh
 check 'no audio: kept by an update' sh -c '! [ -e /run/xntsrv/pulse/native ]'
 piped xntsrv-install.sh XNTSRV_AUDIO=yes
 audio_installed "audio again"
+# Asked for by name, sound goes to Windows even past a session's own server.
+fake_session=$(mktemp -d)
+python3 -c "import socket,os; os.makedirs('$fake_session/pulse'); socket.socket(socket.AF_UNIX).bind('$fake_session/pulse/native')"
+check 'audio yes: PULSE_SERVER set past a session sound server' env -i XDG_RUNTIME_DIR="$fake_session" sh -c \
+    '. /etc/profile.d/xntsrv.sh; [ "$PULSE_SERVER" = unix:/run/xntsrv/pulse/native ]'
 
 # The tcp route (everything but WSL), to a given host and display N: X on
 # 6000+N, sound on 4713+N.  Kept by an update.

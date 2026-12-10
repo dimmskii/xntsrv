@@ -384,10 +384,16 @@ install_profile() {
         fi
         echo 'fi'
         if audio_wanted; then
-            # PULSE_SERVER set already, or a sound server of this session's
-            # own (a desktop guest's PipeWire or PulseAudio): leave it be.
-            echo '# Audio: to the XNTsrv audio server on Windows, unless this session has its own.'
-            echo "if [ -z \"\${PULSE_SERVER:-}\" ] && ! [ -S \"\${XDG_RUNTIME_DIR:-/nonexistent}/pulse/native\" ]; then"
+            # PULSE_SERVER set already: leave it be.  A sound server of this
+            # session's own (a desktop guest's PipeWire or PulseAudio) is
+            # left be too, unless XNTSRV_AUDIO=yes asked for Windows.
+            if [ "${XNTSRV_AUDIO:-}" = yes ]; then
+                echo '# Audio: to the XNTsrv audio server on Windows (XNTSRV_AUDIO=yes), even past a sound server of this session.'
+                echo "if [ -z \"\${PULSE_SERVER:-}\" ]; then"
+            else
+                echo '# Audio: to the XNTsrv audio server on Windows, unless this session has its own.'
+                echo "if [ -z \"\${PULSE_SERVER:-}\" ] && ! [ -S \"\${XDG_RUNTIME_DIR:-/nonexistent}/pulse/native\" ]; then"
+            fi
             echo "    export PULSE_SERVER=unix:$pulse_socket"
             echo '    if [ -z "${PULSE_COOKIE:-}" ]; then'
             if [ -n "$cookie" ]; then

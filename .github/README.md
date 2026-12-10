@@ -47,7 +47,7 @@ That installs:
 | `/etc/fonts/conf.d/99-xntsrv-windows-fonts.conf` | WSL only: lets X programs use the fonts installed on Windows, read where they are, so they get Segoe UI and Consolas. Nothing is copied. |
 | `/etc/alsa/conf.d/99-xntsrv-pulse.conf` | Sends programs that only know ALSA to the sound server. |
 
-For sound it also installs your distribution's ALSA plugin for PulseAudio and PulseAudio's client tools (`pactl`, `paplay`) if they are missing. No sound server runs inside the guest. To leave sound out, run the script with `XNTSRV_AUDIO=no` (`… | sudo env XNTSRV_AUDIO=no bash`); `XNTSRV_AUDIO=yes` puts it back, and the update script keeps the choice. A machine with a sound card of its own, such as a VMware guest, keeps using it unless you give `XNTSRV_AUDIO=yes`: otherwise ALSA programs there would be sent to Windows.
+For sound it also installs your distribution's ALSA plugin for PulseAudio and PulseAudio's client tools (`pactl`, `paplay`) if they are missing. No sound server runs inside the guest. To leave sound out, run the script with `XNTSRV_AUDIO=no` (`… | sudo env XNTSRV_AUDIO=no bash`); `XNTSRV_AUDIO=yes` puts it back, and the update script keeps the choice. A machine with a sound card of its own, such as a VMware guest, keeps using it unless you give `XNTSRV_AUDIO=yes`: otherwise ALSA programs there would be sent to Windows. Likewise a desktop session's own sound server (PipeWire or PulseAudio) is left alone, unless you give `XNTSRV_AUDIO=yes`, which sends sound to Windows past it.
 
 To remove or update it:
 
@@ -76,7 +76,7 @@ What differs from WSL:
    The bridge then sends X to port 6000+N on that host and sound to 4713+N. The choice is kept in `/usr/local/lib/xntsrv/route`, so the update script keeps it. `XNTSRV_ROUTE=tcp` gives the same setup inside WSL.
 3. The guest cannot read the authentication cookies from Windows by itself. Copy `%LOCALAPPDATA%\XNTsrv\Xauthority` from Windows to `/etc/xntsrv/Xauthority` in the guest, and `%LOCALAPPDATA%\XNTsrv\pulse-cookie` to `/etc/xntsrv/pulse-cookie`, readable by the users who should have access.
 4. If the guest runs its own X server on display `:0`, give the bridge different sockets in `/etc/xntsrv/bridge.conf`, for example `XNTSRV_BRIDGE_ARGS="/tmp/.X11-unix/X1=tcp:192.168.56.1:6000 /run/xntsrv/pulse/native=tcp:192.168.56.1:4713"`, and use `DISPLAY=:1`.
-5. A desktop guest usually runs its own sound server (PipeWire or PulseAudio). The profile then leaves `PULSE_SERVER` alone, and programs keep using the guest's own sound devices.
+5. A desktop guest usually runs its own sound server (PipeWire or PulseAudio). The profile then leaves `PULSE_SERVER` alone, and programs keep using the guest's own sound devices, unless you installed with `XNTSRV_AUDIO=yes`.
 
 #### VMware status
 
