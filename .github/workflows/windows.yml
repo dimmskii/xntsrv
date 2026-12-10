@@ -24,13 +24,19 @@ jobs:
             openssl
       - run: sudo apt-get update -q && sudo apt-get install -y -q musl-tools
       # OpenSSL for the bridge's encryption, built with musl from openssl/.
+      # Saved as soon as it is built, so a later failure does not lose it.
       - id: openssl
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/openssl-musl
           key: openssl-musl-${{ hashFiles('openssl/VERSION.dat', 'xntsrv/bridge/build-openssl.sh') }}
       - if: steps.openssl.outputs.cache-hit != 'true'
         run: xntsrv/bridge/build-openssl.sh openssl "$RUNNER_TEMP/openssl-musl" musl-gcc
+      - if: steps.openssl.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/openssl-musl
+          key: ${{ steps.openssl.outputs.cache-primary-key }}
       - name: Build static binary
         working-directory: xntsrv/bridge
         run: >
@@ -67,8 +73,9 @@ jobs:
             openssl
 
       # OpenSSL for the encrypted routes, built with MSVC from openssl/.
+      # Saved as soon as it is built, so a later failure does not lose it.
       - id: openssl
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/openssl-msvc
           key: openssl-msvc-${{ hashFiles('openssl/VERSION.dat', 'xntsrv/build/build-openssl.cmd') }}
@@ -79,6 +86,11 @@ jobs:
           choco install nasm jom -y --no-progress || exit /b 1
           set "PATH=%PATH%;C:\Program Files\NASM"
           xntsrv\build\build-openssl.cmd "%RUNNER_TEMP%\openssl-msvc" 4
+      - if: steps.openssl.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/openssl-msvc
+          key: ${{ steps.openssl.outputs.cache-primary-key }}
 
       - name: Configure
         run: cmake -S xntsrv -B build -A x64 "-DXNTSRV_OPENSSL=$env:RUNNER_TEMP\openssl-msvc"
