@@ -9,6 +9,10 @@
 #
 # Everything runs on one thread: a TCP connection completes before the
 # listener accepts it, so the script can connect first and accept afterwards.
+#
+# The client speaks first, as X and PulseAudio clients do: the service waits
+# for a connection's first byte to tell an encrypted one from a plain one
+# before it connects onwards.
 param([Parameter(Mandatory)] [ValidateSet('relayed', 'direct')] [string] $Expect, [int] $Port = 6000)
 
 $ip = (Get-NetIPAddress -AddressFamily IPv4 |
@@ -29,12 +33,18 @@ foreach ($attempt in 1..15) {
     try {
         $client = [Net.Sockets.TcpClient]::new($ip, $Port)
         $client.ReceiveTimeout = 3000
+        $hello = [Text.Encoding]::ASCII.GetBytes("hello`n")
+        $client.GetStream().Write($hello, 0, $hello.Length)
 
         # Wait for the connection (ours, or the service's on our behalf) to arrive.
         $deadline = (Get-Date).AddSeconds(3)
         while (-not $listener.Pending() -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 50 }
         if ($listener.Pending()) {
             $accepted = $listener.AcceptTcpClient()
+            $accepted.ReceiveTimeout = 3000
+            # Take the client's line first: closing with it unread would reset
+            # the connection, and the client could lose the answer.
+            $null = (New-Object IO.StreamReader($accepted.GetStream())).ReadLine()
             $writer = New-Object IO.StreamWriter($accepted.GetStream())
             $writer.WriteLine('from=' + $accepted.Client.RemoteEndPoint.Address)
             $writer.Flush()
