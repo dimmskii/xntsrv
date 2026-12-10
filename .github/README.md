@@ -47,7 +47,7 @@ That installs:
 | `/etc/fonts/conf.d/99-xntsrv-windows-fonts.conf` | WSL only: lets X programs use the fonts installed on Windows, read where they are, so they get Segoe UI and Consolas. Nothing is copied. |
 | `/etc/alsa/conf.d/99-xntsrv-pulse.conf` | Sends programs that only know ALSA to the sound server. |
 
-For sound it also installs your distribution's ALSA plugin for PulseAudio and PulseAudio's client tools (`pactl`, `paplay`) if they are missing. No sound server runs inside the guest. To leave sound out, run the script with `XNTSRV_AUDIO=no` (`… | sudo XNTSRV_AUDIO=no bash`).
+For sound it also installs your distribution's ALSA plugin for PulseAudio and PulseAudio's client tools (`pactl`, `paplay`) if they are missing. No sound server runs inside the guest. To leave sound out, run the script with `XNTSRV_AUDIO=no` (`… | sudo env XNTSRV_AUDIO=no bash`); `XNTSRV_AUDIO=yes` puts it back, and the update script keeps the choice. A machine with a sound card of its own, such as a VMware guest, keeps using it unless you give `XNTSRV_AUDIO=yes`: otherwise ALSA programs there would be sent to Windows.
 
 To remove or update it:
 

@@ -49,7 +49,10 @@
 #   XNTSRV_DISPLAY   tcp: the Windows user's display number (default 0); the
 #                    XNTsrv Session service gives the first user to log on :0,
 #                    the next :1, and so on (HKLM\SOFTWARE\XNTsrv\Displays)
-#   XNTSRV_AUDIO=no  leave audio out
+#   XNTSRV_AUDIO     yes or no: send sound to Windows or not.  By default yes,
+#                    unless this machine has a sound card of its own (a VMware
+#                    guest's emulated one, say), which it then keeps using.
+#                    Kept, when given, like the route.
 #
 # SPDX-License-Identifier: MIT
 set -eu
@@ -86,7 +89,16 @@ AUDIO_TARGET=''
 PULSE_SOCKET_SYSTEMD=/run/xntsrv/pulse/native
 PULSE_SOCKET_LOGIN=/tmp/.xntsrv-pulse/native
 
-audio_wanted() { [ "${XNTSRV_AUDIO:-yes}" != no ]; }
+# A sound card ALSA can play to here.  WSL has none.
+has_sound_card() { grep -q '^ *[0-9]' /proc/asound/cards 2>/dev/null; }
+
+audio_wanted() {
+    case ${XNTSRV_AUDIO:-} in
+        yes) return 0 ;;
+        no) return 1 ;;
+        *) ! has_sound_card ;;
+    esac
+}
 
 say() { printf 'xntsrv-install: %s\n' "$*"; }
 die() { printf 'xntsrv-install: %s\n' "$*" >&2; exit 1; }
@@ -117,6 +129,7 @@ load_settings() {
             XNTSRV_ROUTE) XNTSRV_ROUTE=${XNTSRV_ROUTE:-$value} ;;
             XNTSRV_HOST) XNTSRV_HOST=${XNTSRV_HOST:-$value} ;;
             XNTSRV_DISPLAY) XNTSRV_DISPLAY=${XNTSRV_DISPLAY:-$value} ;;
+            XNTSRV_AUDIO) XNTSRV_AUDIO=${XNTSRV_AUDIO:-$value} ;;
         esac
     done <"$SETTINGS"
 }
@@ -130,6 +143,9 @@ save_settings() {
             echo "XNTSRV_HOST=$HOST"
             echo "XNTSRV_DISPLAY=$DISPLAY_NUMBER"
         fi
+        case ${XNTSRV_AUDIO:-} in
+            yes|no) echo "XNTSRV_AUDIO=$XNTSRV_AUDIO" ;;
+        esac
     } >"$SETTINGS"
     chmod 0644 "$SETTINGS"
 }
@@ -502,6 +518,10 @@ main() {
     [ "$(id -u)" = 0 ] || die "this needs root; run it with sudo"
 
     choose_route
+    case ${XNTSRV_AUDIO:-} in
+        ''|yes|no) ;;
+        *) die "XNTSRV_AUDIO must be yes or no" ;;
+    esac
     stop_existing
     install_binary
     save_settings
@@ -509,6 +529,10 @@ main() {
     install_fonts
     if audio_wanted; then
         install_audio
+    else
+        # Sound left out now, perhaps not before: ALSA programs go back to
+        # this machine's own sound devices.
+        rm -f "$ALSA_CONF"
     fi
     if has_systemd; then
         install_service
@@ -524,6 +548,8 @@ main() {
     fi
     if audio_wanted; then
         say "audio: programs reach XNTsrv's audio server on Windows (check from a new terminal with: pactl info)"
+    elif [ -z "${XNTSRV_AUDIO:-}" ]; then
+        say "audio: left to this machine's own sound card (XNTSRV_AUDIO=yes sends it to Windows instead)"
     fi
     say "done. Start XNTsrv on Windows, open a new terminal, and run a graphical program."
 }

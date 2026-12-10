@@ -67,7 +67,10 @@ piped xntsrv-install.sh XNTSRV_AUDIO=no
 installed "no audio"
 check 'no audio: no audio socket' sh -c '! [ -e /run/xntsrv/pulse/native ]'
 check 'no audio: profile leaves PULSE_SERVER unset' env -i sh -c '. /etc/profile.d/xntsrv.sh; [ -z "${PULSE_SERVER:-}" ]'
-piped xntsrv-install.sh
+check 'no audio: ALSA left to the machine' sh -c '! [ -e /etc/alsa/conf.d/99-xntsrv-pulse.conf ]'
+piped xntsrv-update.sh
+check 'no audio: kept by an update' sh -c '! [ -e /run/xntsrv/pulse/native ]'
+piped xntsrv-install.sh XNTSRV_AUDIO=yes
 audio_installed "audio again"
 
 # The tcp route (everything but WSL), to a given host and display N: X on
