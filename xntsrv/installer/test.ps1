@@ -1,6 +1,10 @@
 # Installs, upgrades and uninstalls XNTsrv silently and checks the result.
 # Changes the machine it runs on: needs an elevated prompt, meant for CI.
-param([Parameter(Mandatory)] [string] $Setup)
+param(
+    [Parameter(Mandatory)] [string] $Setup,
+    # xntsrv-tls-probe.exe from the build, for the encrypted route's checks.
+    [string] $Probe
+)
 $ErrorActionPreference = 'Stop'
 
 $dir = Join-Path $env:ProgramFiles 'XNTsrv'
@@ -102,6 +106,9 @@ Check 'display scale published (Xft.dpi)' ($resources -match 'Xft\.dpi:\s+\d+')
 Check 'pointer size published (Xcursor.size)' ($resources -match 'Xcursor\.size:\s+\d+')
 Check 'terminal colours published' ($resources -match '\*color1:\s+#[0-9a-f]{6}' -and $resources -match 'XTerm\*background:\s+#[0-9a-f]{6}')
 Check 'pointer scheme published (Xcursor.theme)' ($resources -match 'Xcursor\.theme:\s+XNTsrv')
+# The user's key for the encrypted routes, made with the server: 32 bytes.
+$userKey = Get-Item (Join-Path $env:LOCALAPPDATA 'XNTsrv\user-key') -ErrorAction SilentlyContinue
+Check 'the user key for the encrypted routes exists (32 bytes)' ($userKey -and $userKey.Length -eq 32)
 $themeDir = Join-Path $env:LOCALAPPDATA 'XNTsrv\share\icons\XNTsrv'
 Check 'pointer scheme converted into the user data folder' ((Test-Path "$themeDir\index.theme") -and (Get-ChildItem "$themeDir\cursors" -ErrorAction SilentlyContinue).Count -ge 40)
 $gtkDir = Join-Path $env:LOCALAPPDATA 'XNTsrv\share\themes\XNTsrv'
@@ -127,7 +134,13 @@ if (Test-Path $plog) { Write-Output '--- pulseaudio.log'; Get-Content $plog -Tai
 $env:XAUTHORITY = Join-Path $env:TEMP 'no-such-cookie'
 foreach ($address in '127.0.0.1:0', 'localhost:0', '[::1]:0') {
     $info = & "$dir\xwininfo.exe" -root -display $address 2>&1 | Out-String
-    Check "a client without the cookie is refused at $address" ($info -notmatch 'Width: \d+')
+    $refused = $info -notmatch 'Width: \d+'
+    Check "a client without the cookie is refused at $address" $refused
+    if (-not $refused) {
+        $cookie = Get-Item (Join-Path $env:LOCALAPPDATA 'XNTsrv\Xauthority') -ErrorAction SilentlyContinue
+        Write-Output "  cookie file: $(if ($cookie) { "$($cookie.Length) bytes, written $($cookie.LastWriteTime.ToString('HH:mm:ss.fff'))" } else { 'missing' }); servers: $(@(Get-Process xntsrv-server -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Id) started $($_.StartTime.ToString('HH:mm:ss.fff'))" }) -join ', ')"
+        Write-Output "  client got: $(($info -split "`r?`n" | Select-Object -First 3) -join ' / ')"
+    }
 }
 # The server's own window manager and clipboard connect to it as clients.  If
 # they were refused it would give up after about 25 seconds, so see it outlive that.
@@ -157,8 +170,43 @@ Check 'the TCP service listens for a display given to a user (:5, 6005)' (WaitFo
 $ip = (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -ne '127.0.0.1' -and $_.AddressState -eq 'Preferred' -and $_.IPAddress -notlike '169.254.*' } | Select-Object -First 1).IPAddress
 if ($ip) {
     $env:XAUTHORITY = Join-Path $env:LOCALAPPDATA 'XNTsrv\Xauthority'
+    # Encryption is enforced unless the route says otherwise (TCP\Encryption).
+    $tcpKey = 'HKLM:\SOFTWARE\XNTsrv\TCP'
+    if (-not (Test-Path $tcpKey)) { New-Item $tcpKey -Force | Out-Null }
+    function SetEncryption($value) {
+        if ($null -eq $value) { Remove-ItemProperty $tcpKey -Name Encryption -ErrorAction SilentlyContinue }
+        else { New-ItemProperty $tcpKey -Name Encryption -Value $value -PropertyType DWord -Force | Out-Null }
+    }
     $info = & "$dir\xwininfo.exe" -root -display "${ip}:0" 2>&1 | Out-String
-    Check "an X client reaches the server through the TCP service at ${ip}:0" ($info -match 'Width: \d+')
+    Check "encryption enforced (the default): an unencrypted X client is refused at ${ip}:0" ($info -notmatch 'Width: \d+')
+    SetEncryption 1
+    $info = & "$dir\xwininfo.exe" -root -display "${ip}:0" 2>&1 | Out-String
+    Check "encryption optional (1): an unencrypted X client reaches the server through the TCP service at ${ip}:0" ($info -match 'Width: \d+')
+    if ($Probe -and (Test-Path $Probe)) {
+        $out = & $Probe $ip 6000 2>&1 | Out-String
+        Check 'encryption optional (1): an encrypted one too' ($LASTEXITCODE -eq 0 -and $out -match 'X server: Success')
+        SetEncryption 0
+        $null = & $Probe $ip 6000 2>&1
+        Check 'encryption disabled (0): an encrypted client is refused' ($LASTEXITCODE -eq 2)
+        $info = & "$dir\xwininfo.exe" -root -display "${ip}:0" 2>&1 | Out-String
+        Check 'encryption disabled (0): an unencrypted one gets through' ($info -match 'Width: \d+')
+    }
+    SetEncryption $null
+    if ($Probe -and (Test-Path $Probe)) {
+        # Encrypted: TLS 1.3 with this user's key, as the bridge does it.
+        $out = & $Probe $ip 6000 2>&1 | Out-String
+        Write-Output ($out.Trim())
+        Check "an encrypted X client (TLS with the user key) reaches the server at ${ip}:6000" ($LASTEXITCODE -eq 0 -and $out -match 'X server: Success')
+        Check 'the encrypted connection uses the hybrid key exchange (X25519MLKEM768)' ($out -match 'X25519MLKEM768')
+        $null = & $Probe $ip 6000 --other-key 2>&1
+        Check 'an encrypted client with another key is refused' ($LASTEXITCODE -eq 2)
+        # The key, not the port, says whose display: 6005 is the made-up
+        # user's, but this user's key leads to this user's display.
+        $out = & $Probe $ip 6005 2>&1 | Out-String
+        Check "an encrypted client reaches its key's display whatever port it uses (${ip}:6005)" ($LASTEXITCODE -eq 0 -and $out -match 'X server: Success')
+    } else {
+        Write-Output 'skipped the encrypted checks: no xntsrv-tls-probe.exe given'
+    }
 } else {
     Write-Output 'skipped the TCP relay check: no network address'
 }
@@ -203,6 +251,21 @@ if ($byService) {
         -not (Get-Process xntsrv-server, xntsrv-appearance, pulseaudio, xntsrvw -ErrorAction SilentlyContinue) } 15)
     Start-Service XNTsrvSession
     Check 'starting the Session service starts the server' (WaitFor { (ServerIds).Count -eq 1 } 30)
+
+    # A cookie file with no cookie in it (a write cut short) would let local
+    # clients in without one; the launcher replaces it.
+    Stop-Service XNTsrvSession
+    $null = WaitFor { (ServerIds).Count -eq 0 } 15
+    $cookiePath = Join-Path $env:LOCALAPPDATA 'XNTsrv\Xauthority'
+    Set-Content -Path $cookiePath -Value $null -NoNewline
+    Start-Service XNTsrvSession
+    $null = WaitFor { (ServerIds).Count -eq 1 } 30
+    Start-Sleep -Seconds 5
+    Check 'an empty cookie file is replaced by a real one' ((Get-Item $cookiePath).Length -ge 44)
+    $env:XAUTHORITY = Join-Path $env:TEMP 'no-such-cookie'
+    $info = & "$dir\xwininfo.exe" -root -display 127.0.0.1:0 2>&1 | Out-String
+    Check 'after that, a client without the cookie is still refused at 127.0.0.1:0' ($info -notmatch 'Width: \d+')
+    $env:XAUTHORITY = $cookiePath
 
     # A server it did not start is left alone, and none is added beside it.
     Stop-Service XNTsrvSession

@@ -81,8 +81,10 @@ inline const Channel &kAudioChannel = kChannels[1];
 
 /* Machine-wide registry entries, all under HKEY_LOCAL_MACHINE. */
 const wchar_t kInstallKey[] = L"SOFTWARE\\XNTsrv";
-/* Settings of the XNTsrv TCP service. */
+/* Settings of the XNTsrv TCP and WSL services (each has Encryption: 0, 1 or
+ * 2; the TCP one also Audio and Listen). */
 const wchar_t kTcpKey[] = L"SOFTWARE\\XNTsrv\\TCP";
+const wchar_t kWslKey[] = L"SOFTWARE\\XNTsrv\\WSL";
 const wchar_t kAppPathsKey[] = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\xntsrv.exe";
 /* Windows only delivers guest connections over the Hyper-V socket to
  * registered service IDs.  A vsock port's ID is this template with the port
@@ -101,6 +103,13 @@ inline std::wstring HvSocketKey(unsigned vsockPort)
 /* Per-user data lives in files, not in the registry, so that it can be found
  * and removed for users who are not logged in. */
 const wchar_t kUserDataDir[] = L"XNTsrv";
+
+/* Each user's key for the encrypted routes, in the folder above: random bytes
+ * that the bridge and the XNTsrv services both hold, mixed into every
+ * connection's own keys, and naming the user whose display a guest reaches.
+ * Made by the launcher; guests other than WSL get a copy (TODO item 16). */
+const wchar_t kUserKeyFile[] = L"user-key";
+const size_t kUserKeyLen = 32;
 
 inline std::wstring Hex(DWORD value)
 {

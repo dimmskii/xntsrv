@@ -1,0 +1,3 @@
+# Build outputs (make, make test-tls-peer).
+/xntsrv-bridge
+/test-tls-peer

@@ -74,7 +74,7 @@ What differs from WSL:
    ```
 
    The bridge then sends X to port 6000+N on that host and sound to 4713+N. The choice is kept in `/usr/local/lib/xntsrv/route`, so the update script keeps it. `XNTSRV_ROUTE=tcp` gives the same setup inside WSL.
-3. The guest cannot read the authentication cookies from Windows by itself. Copy `%LOCALAPPDATA%\XNTsrv\Xauthority` from Windows to `/etc/xntsrv/Xauthority` in the guest, and `%LOCALAPPDATA%\XNTsrv\pulse-cookie` to `/etc/xntsrv/pulse-cookie`, readable by the users who should have access.
+3. The guest cannot read the authentication cookies from Windows by itself. Copy `%LOCALAPPDATA%\XNTsrv\Xauthority` from Windows to `/etc/xntsrv/Xauthority` in the guest, and `%LOCALAPPDATA%\XNTsrv\pulse-cookie` to `/etc/xntsrv/pulse-cookie`, readable by the users who should have access. For [encryption](#encryption), also copy `%LOCALAPPDATA%\XNTsrv\user-key` to `/etc/xntsrv/user-key`, readable by root only (`sudo install -m 0600 user-key /etc/xntsrv/user-key`). Until it is there the bridge can only connect unencrypted, which the TCP route refuses unless its `Encryption` value is 1.
 4. If the guest runs its own X server on display `:0`, give the bridge different sockets in `/etc/xntsrv/bridge.conf`, for example `XNTSRV_BRIDGE_ARGS="/tmp/.X11-unix/X1=tcp:192.168.56.1:6000 /run/xntsrv/pulse/native=tcp:192.168.56.1:4713"`, and use `DISPLAY=:1`.
 5. A desktop guest usually runs its own sound server (PipeWire or PulseAudio). The profile then leaves `PULSE_SERVER` alone, and programs keep using the guest's own sound devices, unless you installed with `XNTSRV_AUDIO=yes`.
 
@@ -149,10 +149,30 @@ The X server and the sound server listen only on this computer (`127.0.0.1`). Ea
 
 | Service | Starts | Route |
 |---|---|---|
-| XNTsrv WSL | with Windows | The Hyper-V socket of the running WSL virtual machine. Follows WSL restarts. |
-| XNTsrv TCP | only when you start it | This computer's network addresses, limited to the local subnet by a firewall rule. To restrict it further, list addresses or adapter names in the `Listen` value (`REG_MULTI_SZ`) under `HKLM\SOFTWARE\XNTsrv\TCP`. Carries sound only when the `Audio` value there is 1. Serves display `:0` on port 6000 and each user's display N on 6000+N (sound on 4713+N), so a guest reaches the user it belongs to with `DISPLAY=host:N`, or `tcp:host:600N` in the bridge's settings. |
+| XNTsrv WSL | with Windows | The Hyper-V socket of each user's running WSL virtual machine. Follows WSL restarts. Encrypted only, unless its `Encryption` value says otherwise (see [Encryption](#encryption)). |
+| XNTsrv TCP | only when you start it | This computer's network addresses, limited to the local subnet by a firewall rule. Encrypted only, unless its `Encryption` value says otherwise (see [Encryption](#encryption)). To restrict it further, list addresses or adapter names in the `Listen` value (`REG_MULTI_SZ`) under `HKLM\SOFTWARE\XNTsrv\TCP`. Carries sound only when the `Audio` value there is 1. Serves display `:0` on port 6000 and each user's display N on 6000+N (sound on 4713+N), so a guest reaches the user it belongs to with `DISPLAY=host:N`, or `tcp:host:600N` in the bridge's settings. |
 | XNTsrv VMware | not installed | $\color{red}{\textbf{Currently broken}}$ (see [VMware status](#vmware-status)). The VMware (VMCI) socket, for Linux virtual machines under VMware Workstation or Player on this computer. VMware guests use XNTsrv TCP for now. |
 | XNTsrv Session | with Windows | Not a route: runs the X server for each user while they are logged in, starting it again if it ends. Stopping or restarting it closes those servers and the Linux programs on them. Each user gets a display of their own (the first user `:0`, the next `:1`, and so on), so several users' servers run side by side. A WSL distribution reaches the display of the Windows user it runs for; other guests choose theirs with `XNTSRV_DISPLAY` when installing the bridge. |
+
+### Encryption
+
+The bridge encrypts what it sends to Windows, on the WSL route and the TCP route alike, and the XNTsrv WSL and TCP services decrypt it; the X server and the sound server see it only on `127.0.0.1`. It is TLS 1.3 with no certificates: both ends hold your **user key**, 32 random bytes that XNTsrv makes in `%LOCALAPPDATA%\XNTsrv\user-key` and that your Windows profile's permissions protect, like the cookies. On top of the key, each connection agrees a key of its own with the hybrid X25519 + ML-KEM-768 exchange (post-quantum), so traffic recorded today stays private even if the key is stolen later. AES-256-GCM is used, or ChaCha20-Poly1305 where the processor has no AES instructions.
+
+The key also says whose display a connection is for: the services send an encrypted connection to its key's user's display, whatever port or VM it came in on. So guests other than WSL need no `XNTSRV_DISPLAY`, and someone listening on the network, or on another user's WSL VM, gets nothing usable.
+
+WSL distributions read the key through `/mnt/c`, as they read the cookies. Other guests need a copy (see [Other Linux machines](#other-linux-machines-and-vmware-guests)). Until a guest has the key, its bridge tries unencrypted, and says so in its log.
+
+Each route decides what it accepts, with the `Encryption` value (`REG_DWORD`) under `HKLM\SOFTWARE\XNTsrv\WSL` or `HKLM\SOFTWARE\XNTsrv\TCP`, read for every connection, so a change applies at once:
+
+| `Encryption` | Accepts |
+|---|---|
+| 2, or no value (the default) | **Enforce:** encrypted connections only. |
+| 1 | **Optional:** encrypted and unencrypted, on the same ports. Needed for X programs connecting without a bridge (`DISPLAY=host:N` over the TCP route), and for bridges without the key. |
+| 0 | **Disabled:** unencrypted only; for troubleshooting. |
+
+A refused connection is logged with its reason in the service's console mode.
+
+The bridge shipped with the Windows install, and one built by the install script with your distribution's OpenSSL, can encrypt; with an OpenSSL older than 3.5 the exchange is X25519 alone. Check from WSL with `journalctl -u xntsrv-bridge | grep encrypt`, and on Windows in the services' console mode (`xntsrv-service tcp --console`, as an administrator for `wsl`), which logs each connection as encrypted or not.
 
 ### Command line
 

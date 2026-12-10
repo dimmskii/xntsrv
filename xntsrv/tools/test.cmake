@@ -83,6 +83,10 @@ expect(0 "LocalSubnet.*(6000-6063,4713-4776|4713-4776,6000-6063).*Allow" ${FW_TC
 # unlimited again, off.
 expect(0 "^direct" ${TCP} direct)
 expect(0 "" sc start XNTsrvTCP)
+# Encryption is enforced unless the route says otherwise: an unencrypted
+# connection is refused.  The checks below are unencrypted, so allow them.
+expect(0 "^refused" ${TCP} refused)
+expect(0 "" reg add "${TCP_KEY}" /v Encryption /t REG_DWORD /d 1 /f)
 expect(0 "^relayed" ${TCP} relayed)
 expect(0 "" reg add "${TCP_KEY}" /v Listen /t REG_MULTI_SZ /d 203.0.113.9 /f)
 expect(0 "^direct" ${TCP} direct)
@@ -94,6 +98,11 @@ expect(0 "" reg add "${TCP_KEY}" /v Audio /t REG_DWORD /d 1 /f)
 expect(0 "^relayed" ${TCP} relayed -Port 4713)
 expect(0 "" reg delete "${TCP_KEY}" /v Audio /f)
 expect(0 "^direct" ${TCP} direct -Port 4713)
+# 0, disabled, still lets unencrypted ones through.
+expect(0 "" reg add "${TCP_KEY}" /v Encryption /t REG_DWORD /d 0 /f)
+expect(0 "^relayed" ${TCP} relayed)
+expect(0 "" reg delete "${TCP_KEY}" /v Encryption /f)
+expect(0 "^refused" ${TCP} refused)
 expect(0 "" sc stop XNTsrvTCP)
 execute_process(COMMAND ${CMAKE_COMMAND} -E sleep 2)
 expect(0 "^direct" ${TCP} direct)

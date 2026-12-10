@@ -348,19 +348,41 @@ static wstring AuthFilePath()
 }
 
 /* Write `bytes` to a new file; false if it cannot.  An existing file counts
- * as success and is left alone. */
+ * as success and is left alone.  The file appears whole or not at all: it is
+ * written under a temporary name and then renamed, so nothing (a server
+ * starting at that moment, say) ever reads it half written.  An X server that
+ * read an empty cookie file would let local clients in without a cookie. */
 static bool WriteNewFile(const wstring &path, const std::string &bytes)
 {
     CreateDirectoryW(DirName(path).c_str(), NULL);
-    HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    wstring temp = path + L".new-" + std::to_wstring(GetCurrentProcessId());
+    HANDLE h = CreateFileW(temp.c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (h == INVALID_HANDLE_VALUE)
-        return GetLastError() == ERROR_FILE_EXISTS;
+        return false;
     DWORD n = 0;
-    bool ok = WriteFile(h, bytes.data(), (DWORD)bytes.size(), &n, NULL) && n == bytes.size();
+    bool ok = WriteFile(h, bytes.data(), (DWORD)bytes.size(), &n, NULL) && n == bytes.size() && FlushFileBuffers(h);
     CloseHandle(h);
-    if (!ok)
-        DeleteFileW(path.c_str());
+    /* Without MOVEFILE_REPLACE_EXISTING: a file someone else made meanwhile wins. */
+    if (ok && !MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_WRITE_THROUGH))
+        ok = GetLastError() == ERROR_ALREADY_EXISTS || GetLastError() == ERROR_FILE_EXISTS;
+    DeleteFileW(temp.c_str());
     return ok;
+}
+
+/* The whole of a small file, or empty. */
+static std::string ReadSmallFile(const wstring &path)
+{
+    std::string data;
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                           OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE)
+        return data;
+    char buf[4096];
+    DWORD n = 0;
+    if (ReadFile(h, buf, sizeof buf, &n, NULL))
+        data.assign(buf, n);
+    CloseHandle(h);
+    return data;
 }
 
 static bool RandomBytes(size_t count, std::string *out)
@@ -381,11 +403,18 @@ static void PutCounted(std::string *out, const std::string &bytes)
  * serves the server (-auth) and any client that points XAUTHORITY at it,
  * whatever display the client names: a guest reaches this user's display N
  * through a bridge socket of its own, usually :0.  An existing file is kept,
- * so clients that already hold the cookie keep working across restarts. */
+ * so clients that already hold the cookie keep working across restarts,
+ * unless it holds no cookie: the server would then let local clients in
+ * without one, so it is replaced. */
 static bool EnsureAuthFile(const wstring &path)
 {
-    if (FileExists(path))
-        return true;
+    if (FileExists(path)) {
+        std::string data = ReadSmallFile(path);
+        if (data.find("MIT-MAGIC-COOKIE-1") != std::string::npos && data.size() >= 28 + COOKIE_LEN)
+            return true;
+        if (!DeleteFileW(path.c_str()))
+            return false;
+    }
 
     std::string cookie;
     if (!RandomBytes(COOKIE_LEN, &cookie))
@@ -398,6 +427,24 @@ static bool EnsureAuthFile(const wstring &path)
     PutCounted(&entry, "MIT-MAGIC-COOKIE-1");
     PutCounted(&entry, cookie);
     return WriteNewFile(path, entry);
+}
+
+/* Make sure the user's key for the encrypted routes exists and has the right
+ * length.  A file of another length cannot be a key and would only make every
+ * encrypted connection fail, so it is replaced; a good one is kept, since
+ * guests may hold a copy of it. */
+static bool EnsureUserKey(const wstring &path)
+{
+    WIN32_FILE_ATTRIBUTE_DATA info;
+    if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &info)) {
+        if (info.nFileSizeHigh == 0 && info.nFileSizeLow == xnt::kUserKeyLen &&
+            !(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+            return true;
+        if (!DeleteFileW(path.c_str()))
+            return false;
+    }
+    std::string key;
+    return RandomBytes(xnt::kUserKeyLen, &key) && WriteNewFile(path, key);
 }
 
 /* ---- audio ------------------------------------------------------------- */
@@ -507,6 +554,9 @@ static AudioPlan PlanAudio(const Options &o)
 static bool PrepareAudio(const AudioPlan &p)
 {
     std::string cookie;
+    /* A cookie of another length is not one (an earlier write cut short). */
+    if (FileExists(p.cookiePath) && ReadSmallFile(p.cookiePath).size() != PULSE_COOKIE_LEN)
+        DeleteFileW(p.cookiePath.c_str());
     if (!FileExists(p.cookiePath) && (!RandomBytes(PULSE_COOKIE_LEN, &cookie) || !WriteNewFile(p.cookiePath, cookie)))
         return false;
 
@@ -663,6 +713,15 @@ static int Run(int argc, wchar_t **argv)
             Err(L"cannot create " + authFile);
             return 1;
         }
+    }
+
+    /* Not needed by the server itself, so a failure is reported and the
+     * server still starts: only the encrypted routes are left without it. */
+    if (!o.dryRun) {
+        wstring dir = UserDataDir();
+        wstring keyFile = dir.empty() ? dir : dir + L"\\" + xnt::kUserKeyFile;
+        if (keyFile.empty() || !EnsureUserKey(keyFile))
+            Err(L"cannot create the key for the encrypted routes" + (keyFile.empty() ? wstring() : L" (" + keyFile + L")"));
     }
 
     wstring server = ResolveServer(o);

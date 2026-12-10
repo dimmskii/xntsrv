@@ -3,9 +3,9 @@ name: bridge
 on:
   push:
     branches: [master]
-    paths: ['xntsrv/bridge/**', '.github/workflows/bridge.yml']
+    paths: ['xntsrv/bridge/**', 'openssl/**', '.github/workflows/bridge.yml']
   pull_request:
-    paths: ['xntsrv/bridge/**', '.github/workflows/bridge.yml']
+    paths: ['xntsrv/bridge/**', 'openssl/**', '.github/workflows/bridge.yml']
 
 permissions:
   contents: read
@@ -16,21 +16,49 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          sparse-checkout: xntsrv/bridge
+          sparse-checkout: |
+            xntsrv/bridge
+            openssl
 
       - name: Install musl
         run: sudo apt-get update -q && sudo apt-get install -y -q musl-tools
 
+      # OpenSSL for the bridge's encryption, built with musl from openssl/.
+      # Saved as soon as it is built, so a later failure does not lose it.
+      - id: openssl
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/openssl-musl
+          key: openssl-musl-${{ hashFiles('openssl/VERSION.dat', 'xntsrv/bridge/build-openssl.sh') }}
+      - if: steps.openssl.outputs.cache-hit != 'true'
+        run: xntsrv/bridge/build-openssl.sh openssl "$RUNNER_TEMP/openssl-musl" musl-gcc
+      - if: steps.openssl.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/openssl-musl
+          key: ${{ steps.openssl.outputs.cache-primary-key }}
+
       - name: Build static binary
         working-directory: xntsrv/bridge
         # musl-gcc does not see the kernel headers (linux/vm_sockets.h) by default.
-        run: >
-          make static CC=musl-gcc
-          CFLAGS="-O2 -Wall -Wextra -Werror -idirafter /usr/include -idirafter /usr/include/x86_64-linux-gnu"
+        run: |
+          flags="-O2 -Wall -Wextra -Werror -idirafter /usr/include -idirafter /usr/include/x86_64-linux-gnu"
+          make static CC=musl-gcc OPENSSL="$RUNNER_TEMP/openssl-musl" CFLAGS="$flags"
+          make test-tls-peer CC=musl-gcc OPENSSL="$RUNNER_TEMP/openssl-musl" CFLAGS="$flags" LDFLAGS=-static
 
       - name: Test over a Unix socket
         working-directory: xntsrv/bridge
         run: ./test.sh ./xntsrv-bridge unix
+
+      - name: Test encrypted (TLS with the key, ML-KEM)
+        working-directory: xntsrv/bridge
+        run: ./test.sh ./xntsrv-bridge tls ./test-tls-peer
+
+      - name: Build and test without OpenSSL (unencrypted only)
+        working-directory: xntsrv/bridge
+        run: |
+          gcc -O2 -Wall -Wextra -Werror -o plain-bridge xntsrv-bridge.c
+          ./test.sh ./plain-bridge unix
 
       - name: Test over vsock loopback (when the runner has it)
         working-directory: xntsrv/bridge
