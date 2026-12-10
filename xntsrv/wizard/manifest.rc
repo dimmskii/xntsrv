@@ -1,0 +1,7 @@
+// xntsrvbwiz's manifest, for toolchains whose linker does not make one
+// (MinGW).  MSVC's linker gets xntsrvbwiz.manifest instead.
+//
+// SPDX-License-Identifier: MIT
+#include <windows.h>
+
+1 RT_MANIFEST "xntsrvbwiz.manifest"

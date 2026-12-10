@@ -6,11 +6,8 @@
 #include <windows.h>
 #include "resource.h"
 
-// MSVC's linker makes a manifest of its own and merges this one into it
-// (CMakeLists.txt); other toolchains take it from here.
-#ifndef XNTSRV_MANIFEST_BY_LINKER
-1 RT_MANIFEST "xntsrvbwiz.manifest"
-#endif
+// The manifest: MSVC's linker merges xntsrvbwiz.manifest into the one it
+// makes; other toolchains take it from manifest.rc (see CMakeLists.txt).
 
 LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 
