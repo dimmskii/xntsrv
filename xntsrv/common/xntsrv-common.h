@@ -19,7 +19,7 @@
 
 #include <string>
 
-#define XNTSRV_VERSION L"0.1.0"
+#define XNTSRV_VERSION L"0.1.5"
 
 namespace xnt {
 
