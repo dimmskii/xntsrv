@@ -1,5 +1,20 @@
 # XNTsrv documentation
 
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <a href="../../docs/assets/screenshots/wsl-audacity.webp"><img src="../../docs/assets/screenshots/wsl-audacity.webp" alt="Audacity in WSL on Windows 10, recording and playing back through XNTsrv"></a>
+      <br><sub><b>WSL:</b> Audacity recording and playing back, X and sound over the Hyper-V socket, encrypted.</sub>
+    </td>
+    <td align="center" width="50%">
+      <a href="../../docs/assets/screenshots/vmware-supertuxkart.webp"><img src="../../docs/assets/screenshots/vmware-supertuxkart.webp" alt="SuperTuxKart and st from a VMware guest on Windows 10 with a Vista-style theme and Aero Glass"></a>
+      <br><sub><b>VMware guest, over TCP:</b> SuperTuxKart (rendered with VirtualGL) and st, on Windows 10 with a Vista-style theme and Aero Glass.</sub>
+    </td>
+  </tr>
+</table>
+
 **Setup**
 
 1. [Installation on Windows](setup/00-installation.md)

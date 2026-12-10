@@ -8,6 +8,21 @@ XNTsrv is a Windows X server, primarily meant as a graphical alternative to Micr
 
 It is based on [VcXsrv](https://github.com/marchaesen/vcxsrv).
 
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <a href="../docs/assets/screenshots/wsl-audacity.webp"><img src="../docs/assets/screenshots/wsl-audacity.webp" alt="Audacity in WSL on Windows 10, recording and playing back through XNTsrv"></a>
+      <br><sub><b>WSL:</b> Audacity recording and playing back, X and sound over the Hyper-V socket, encrypted.</sub>
+    </td>
+    <td align="center" width="50%">
+      <a href="../docs/assets/screenshots/vmware-supertuxkart.webp"><img src="../docs/assets/screenshots/vmware-supertuxkart.webp" alt="SuperTuxKart and st from a VMware guest on Windows 10 with a Vista-style theme and Aero Glass"></a>
+      <br><sub><b>VMware guest, over TCP:</b> SuperTuxKart (rendered with VirtualGL) and st, on Windows 10 with a Vista-style theme and Aero Glass.</sub>
+    </td>
+  </tr>
+</table>
+
 > **Status: early development.** The first release is being prepared; until it is out, test installers come from CI. See [TODO.md](../TODO.md) for what is done and what is planned.
 
 ## Quick start
