@@ -17,8 +17,9 @@ restart WSL, then install the bridge in each WSL distribution:
 curl -fsSL https://raw.githubusercontent.com/dimmskii/xntsrv/v0.1.6/xntsrv/bridge/xntsrv-install.sh | sudo bash
 ```
 
-See the [README](https://github.com/dimmskii/xntsrv#readme) for the details,
-and for Linux machines other than WSL.
+See the [installation guide](https://github.com/dimmskii/xntsrv/blob/v0.1.6/docs/en-US/setup/00-installation.md)
+for the details, and [Other Linux machines](https://github.com/dimmskii/xntsrv/blob/v0.1.6/docs/en-US/setup/02-setup-tcp.md)
+for VMware guests and the like.
 
 ### What's in it
 
