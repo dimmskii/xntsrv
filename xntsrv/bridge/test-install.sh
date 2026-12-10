@@ -54,6 +54,11 @@ installed install
 audio_installed install
 check 'install: X over vsock' unit_has '/tmp/.X11-unix/X0=vsock:2:106000'
 check 'install: route saved' grep -qx 'XNTSRV_ROUTE=vsock' /usr/local/lib/xntsrv/route
+# Outside WSL the key is expected in /etc/xntsrv; the bridge built from source
+# with the distribution's OpenSSL can encrypt.
+check 'install: the bridge is given the key' unit_has '"--key=/etc/xntsrv/user-key"'
+check 'install: the bridge can encrypt' sh -c \
+    'journalctl -u xntsrv-bridge -b --no-pager | grep -q "encrypting with the key /etc/xntsrv/user-key"'
 session=$(mktemp -d)
 python3 -c "import socket,os; os.makedirs('$session/pulse'); socket.socket(socket.AF_UNIX).bind('$session/pulse/native')"
 check 'install: a session sound server is left alone' env -i XDG_RUNTIME_DIR="$session" sh -c \

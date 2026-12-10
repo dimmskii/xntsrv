@@ -40,6 +40,9 @@
 #   Xauthority    the X authentication cookie, and
 #   pulse-cookie  the audio one, where they cannot be read straight from
 #                 Windows (guests other than WSL)
+#   user-key      the Windows user's key for encrypting what the bridge sends
+#                 (%LOCALAPPDATA%\XNTsrv\user-key), likewise; readable by
+#                 root only.  Until it is there the bridge sends unencrypted.
 #
 # Environment:
 #   XNTSRV_BASE_URL  where to fetch the other files from (default: this repository)
@@ -68,6 +71,9 @@ SOCKET=/tmp/.X11-unix/X0
 CONFIG=/etc/xntsrv/bridge.conf
 LOCAL_COOKIE=/etc/xntsrv/Xauthority
 LOCAL_PULSE_COOKIE=/etc/xntsrv/pulse-cookie
+LOCAL_KEY=/etc/xntsrv/user-key
+# The key the bridge encrypts with, set by main; empty: none known.
+KEY=''
 FONTS_CONF=/etc/fonts/conf.d/99-xntsrv-windows-fonts.conf
 ALSA_CONF=/etc/alsa/conf.d/99-xntsrv-pulse.conf
 SETTINGS=$LIBDIR/route
@@ -253,6 +259,22 @@ distro_family() {
     echo unknown
 }
 
+# The distribution's OpenSSL headers, for a bridge that can encrypt.
+openssl_headers() { [ -e /usr/include/openssl/ssl.h ]; }
+
+install_openssl_headers() {
+    family=$(distro_family)
+    say "installing OpenSSL's development files ($family)"
+    case $family in
+        debian) apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q libssl-dev ;;
+        fedora) dnf install -y openssl-devel ;;
+        suse) zypper --non-interactive install libopenssl-devel ;;
+        arch) pacman -S --noconfirm --needed openssl ;;
+        alpine) apk add openssl-dev ;;
+        *) false ;;
+    esac
+}
+
 install_compiler() {
     family=$(distro_family)
     say "installing a C compiler ($family)"
@@ -279,11 +301,38 @@ install_binary() {
         command -v cc >/dev/null 2>&1 || command -v gcc >/dev/null 2>&1 || install_compiler
         say "building the bridge from source"
         fetch "$BASE_URL/xntsrv-bridge.c" "$tmp/xntsrv-bridge.c"
-        "$(command -v cc || command -v gcc)" -O2 -o "$tmp/xntsrv-bridge" "$tmp/xntsrv-bridge.c"
+        fetch "$BASE_URL/xntsrv-tls.h" "$tmp/xntsrv-tls.h"
+        compiler=$(command -v cc || command -v gcc)
+        # With the distribution's OpenSSL it can encrypt; with OpenSSL older
+        # than 3.5 the key exchange is X25519 alone, without ML-KEM.
+        if { openssl_headers || install_openssl_headers; } &&
+            "$compiler" -O2 -DXNTSRV_TLS -o "$tmp/xntsrv-bridge" "$tmp/xntsrv-bridge.c" -lssl -lcrypto; then
+            say "built with the distribution's OpenSSL, for encryption"
+        else
+            "$compiler" -O2 -o "$tmp/xntsrv-bridge" "$tmp/xntsrv-bridge.c"
+            say "built WITHOUT encryption: install your distribution's OpenSSL development files and run this again"
+        fi
     fi
 
     mkdir -p "$(dirname "$BIN")"
     install -m 0755 "$tmp/xntsrv-bridge" "$BIN"
+}
+
+# Where the bridge finds its key: beside the Windows cookies under WSL, in
+# /etc/xntsrv elsewhere.  Prints nothing when that is not known.
+bridge_key() {
+    cookie=$(windows_cookie)
+    if [ -n "$cookie" ]; then
+        printf '%s/user-key' "$(dirname "$cookie")"
+    elif ! is_wsl; then
+        printf '%s' "$LOCAL_KEY"
+    fi
+}
+
+# The --key option for a systemd unit: quoted, with % doubled.
+unit_key_option() {
+    [ -n "$KEY" ] || return 0
+    printf '"--key=%s" ' "$(printf '%s' "$KEY" | sed 's/%/%%/g; s/\\/\\\\/g; s/"/\\"/g')"
 }
 
 # The bridge's LISTEN=TARGET mappings: X, and audio unless left out.
@@ -317,7 +366,7 @@ Documentation=https://github.com/dimmskii/xntsrv
 Environment="XNTSRV_BRIDGE_ARGS=$(bridge_args "$PULSE_SOCKET_SYSTEMD")"
 # XNTSRV_BRIDGE_ARGS, when set there, replaces the mappings above.
 EnvironmentFile=-$CONFIG
-ExecStart=$BIN \$XNTSRV_BRIDGE_ARGS
+ExecStart=$BIN $(unit_key_option)\$XNTSRV_BRIDGE_ARGS
 Restart=always
 RestartSec=2
 # /run/xntsrv, for the audio socket.
@@ -428,7 +477,11 @@ install_profile() {
             echo '# No systemd here, so nothing else keeps the bridge running.'
             echo "if ! pgrep -x xntsrv-bridge >/dev/null 2>&1; then"
             echo '    mkdir -p "$HOME/.cache"'
-            echo "    (setsid $BIN $(bridge_args "$pulse_socket") >>\"\$HOME/.cache/xntsrv-bridge.log\" 2>&1 &)"
+            key_option=''
+            if [ -n "$KEY" ]; then
+                key_option="--key=$(quote "$KEY") "
+            fi
+            echo "    (setsid $BIN $key_option$(bridge_args "$pulse_socket") >>\"\$HOME/.cache/xntsrv-bridge.log\" 2>&1 &)"
             echo 'fi'
         fi
     } >"$PROFILE"
@@ -524,6 +577,7 @@ main() {
     [ "$(id -u)" = 0 ] || die "this needs root; run it with sudo"
 
     choose_route
+    KEY=$(bridge_key)
     case ${XNTSRV_AUDIO:-} in
         ''|yes|no) ;;
         *) die "XNTSRV_AUDIO must be yes or no" ;;
@@ -551,6 +605,15 @@ main() {
         if audio_wanted; then
             say "for sound over the network, set the Audio value (REG_DWORD, 1) under HKLM\\SOFTWARE\\XNTsrv\\TCP on Windows"
         fi
+    fi
+    if [ -z "$KEY" ]; then
+        say "encryption: off, since the key's place on Windows is not known here"
+    elif [ -r "$KEY" ]; then
+        say "encryption: with the key $KEY"
+    elif is_wsl; then
+        say "encryption: the key $KEY appears when XNTsrv starts on Windows; until then, unencrypted"
+    else
+        say "encryption: copy %LOCALAPPDATA%\\XNTsrv\\user-key from Windows to $KEY (sudo install -m 0600 user-key $KEY); until then, unencrypted"
     fi
     if audio_wanted; then
         say "audio: programs reach XNTsrv's audio server on Windows (check from a new terminal with: pactl info)"

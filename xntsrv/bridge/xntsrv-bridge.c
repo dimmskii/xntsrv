@@ -10,6 +10,13 @@
  * install script gives it X's socket and the audio (PulseAudio) one, which
  * the host relays to its audio server.  With no mappings it carries X only.
  *
+ * With --key, what it sends to the host is encrypted: TLS 1.3 with the
+ * Windows user's key (see xntsrv-tls.h), which also tells the host whose
+ * display the connection is for.  A key file that is not there means no key
+ * yet (the guest has not been given one): connections go unencrypted, with a
+ * message.  A key file that is there but cannot be used stops the connection.
+ * Built without OpenSSL (no XNTSRV_TLS), it only speaks unencrypted.
+ *
  * SPDX-License-Identifier: MIT
  */
 #define _GNU_SOURCE
@@ -27,6 +34,11 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <linux/vm_sockets.h>
+#include <fcntl.h>
+
+#ifdef XNTSRV_TLS
+#include "xntsrv-tls.h"
+#endif
 
 #define DEFAULT_MAPPING "/tmp/.X11-unix/X0=vsock:2:106000"
 #define MAX_MAPPINGS 16
@@ -39,6 +51,7 @@ struct mapping {
 };
 
 static const char *progname = "xntsrv-bridge";
+static const char *key_path; /* --key */
 
 static void usage(FILE *out)
 {
@@ -49,6 +62,8 @@ static void usage(FILE *out)
         "  TARGET   vsock:CID:PORT | unix:PATH | tcp:HOST:PORT\n\n"
         "Options:\n"
         "  -m, --mode MODE   octal permissions for created sockets (default 0666)\n"
+        "  -k, --key FILE    encrypt what goes to the host, with this key (the\n"
+        "                    Windows user's user-key); unencrypted while it is missing\n"
         "  -h, --help        show this help\n\n"
         "With no mapping given, uses %s\n"
         "(vsock CID 2 is the host).\n",
@@ -195,6 +210,212 @@ static void relay(int a, int b)
     }
 }
 
+#ifdef XNTSRV_TLS
+/* Wait until fd is ready for `events`; 0 on error. */
+static int wait_for(int fd, short events)
+{
+    struct pollfd p = { fd, events, 0 };
+
+    while (poll(&p, 1, -1) < 0)
+        if (errno != EINTR)
+            return 0;
+    return 1;
+}
+
+/* Write all of buf through TLS on the non-blocking socket fd. */
+static int tls_write_all(SSL *ssl, int fd, const char *buf, size_t len)
+{
+    while (len > 0) {
+        int n = SSL_write(ssl, buf, len > 0x40000000 ? 0x40000000 : (int)len);
+
+        if (n > 0) {
+            buf += n;
+            len -= (size_t)n;
+            continue;
+        }
+        switch (SSL_get_error(ssl, n)) {
+        case SSL_ERROR_WANT_WRITE:
+            if (!wait_for(fd, POLLOUT))
+                return -1;
+            break;
+        case SSL_ERROR_WANT_READ:
+            if (!wait_for(fd, POLLIN))
+                return -1;
+            break;
+        default:
+            return -1;
+        }
+    }
+    return 0;
+}
+
+/* Send TLS's end-of-stream (close_notify); the socket stays open for reading. */
+static void tls_close_write(SSL *ssl, int fd)
+{
+    for (int tries = 0; tries < 16; tries++) {
+        int r = SSL_shutdown(ssl);
+
+        if (r >= 0)
+            return;
+        if (SSL_get_error(ssl, r) != SSL_ERROR_WANT_WRITE || !wait_for(fd, POLLOUT))
+            return;
+    }
+}
+
+/* Copy both directions between `plain` and TLS on `fd`, until both have
+ * closed.  Records are sent as soon as there is something to send. */
+static void relay_tls(int plain, SSL *ssl, int fd)
+{
+    static char buf[BUFSZ];
+    int open_plain = 1, open_tls = 1; /* still reading from each side */
+
+    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+    while (open_plain || open_tls) {
+        struct pollfd p[2] = { { open_plain ? plain : -1, POLLIN, 0 }, { open_tls ? fd : -1, POLLIN, 0 } };
+
+        /* Hand on everything TLS has already decrypted or can read now. */
+        while (open_tls) {
+            int n = SSL_read(ssl, buf, sizeof buf);
+
+            if (n > 0) {
+                if (write_all(plain, buf, (size_t)n) < 0)
+                    return;
+                continue;
+            }
+            int err = SSL_get_error(ssl, n);
+            if (err == SSL_ERROR_WANT_READ)
+                break;
+            if (err == SSL_ERROR_WANT_WRITE) {
+                if (!wait_for(fd, POLLOUT))
+                    return;
+                continue;
+            }
+            /* close_notify, or the connection ended. */
+            shutdown(plain, SHUT_WR);
+            open_tls = 0;
+            p[1].fd = -1;
+        }
+        if (!open_plain && !open_tls)
+            break;
+        if (poll(p, 2, -1) < 0) {
+            if (errno == EINTR)
+                continue;
+            return;
+        }
+        if (p[0].fd >= 0 && (p[0].revents & (POLLIN | POLLHUP | POLLERR))) {
+            ssize_t n = read(plain, buf, sizeof buf);
+
+            if (n < 0 && errno == EINTR)
+                continue;
+            if (n <= 0) {
+                tls_close_write(ssl, fd);
+                open_plain = 0;
+            } else if (tls_write_all(ssl, fd, buf, (size_t)n) < 0) {
+                return;
+            }
+        }
+        /* TLS readable: read at the top of the loop. */
+    }
+}
+
+/* Has this processor AES instructions?  Then AES-256-GCM, else ChaCha20. */
+static int has_aes(void)
+{
+    char line[4096];
+    int found = 0;
+    FILE *f = fopen("/proc/cpuinfo", "r");
+
+    if (!f)
+        return 1;
+    while (!found && fgets(line, sizeof line, f))
+        if (!strncmp(line, "flags", 5) || !strncmp(line, "Features", 8))
+            found = strstr(line, " aes") != NULL ? 1 : -1;
+    fclose(f);
+    return found >= 0;
+}
+
+static unsigned char tls_key[XNT_TLS_KEY_LEN];
+static char tls_identity[XNT_TLS_IDENTITY_MAX];
+static int tls_cipher;
+
+static int use_key(SSL *ssl, const EVP_MD *md, const unsigned char **id, size_t *idlen, SSL_SESSION **sess)
+{
+    (void)md;
+    *sess = xnt_tls_session(ssl, tls_key, tls_cipher);
+    *id = (const unsigned char *)tls_identity;
+    *idlen = strlen(tls_identity);
+    return *sess != NULL;
+}
+
+/* Encrypt the connection to the host on `fd`.  Returns the TLS state, or
+ * NULL after saying why. */
+static SSL *tls_connect(int fd, const char *target)
+{
+    static SSL_CTX *ctx;
+    SSL *ssl;
+
+    if (!ctx) {
+        ctx = SSL_CTX_new(TLS_client_method());
+        if (!ctx || !xnt_tls_configure(ctx)) {
+            fprintf(stderr, "%s: cannot set up TLS\n", progname);
+            return NULL;
+        }
+        SSL_CTX_set_psk_use_session_callback(ctx, use_key);
+    }
+    /* XNTSRV_TLS_CIPHER=aes or chacha overrides the choice (for tests). */
+    const char *forced = getenv("XNTSRV_TLS_CIPHER");
+    if (forced && !strcmp(forced, "aes"))
+        tls_cipher = XNT_TLS_AES;
+    else if (forced && !strcmp(forced, "chacha"))
+        tls_cipher = XNT_TLS_CHACHA;
+    else
+        tls_cipher = has_aes() ? XNT_TLS_AES : XNT_TLS_CHACHA;
+    if (!xnt_tls_identity(tls_key, tls_cipher, tls_identity))
+        return NULL;
+    ssl = SSL_new(ctx);
+    if (!ssl || !xnt_tls_client_cipher(ssl, tls_cipher) || !SSL_set_fd(ssl, fd) || SSL_connect(ssl) != 1) {
+        fprintf(stderr, "%s: the encrypted connection to %s failed (is the key the Windows user's current user-key?)\n",
+                progname, target);
+        ERR_print_errors_fp(stderr);
+        SSL_free(ssl);
+        return NULL;
+    }
+    return ssl;
+}
+#endif /* XNTSRV_TLS */
+
+/* Read the key: 1 when there is one, 0 when its file does not exist (no
+ * key: unencrypted), -1 when it exists but cannot be used (refuse). */
+static int read_key(void)
+{
+    if (!key_path)
+        return 0;
+    int fd = open(key_path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        if (errno == ENOENT) {
+            fprintf(stderr, "%s: no key at %s yet: this connection is not encrypted\n", progname, key_path);
+            return 0;
+        }
+        fprintf(stderr, "%s: cannot read the key %s: %s\n", progname, key_path, strerror(errno));
+        return -1;
+    }
+#ifdef XNTSRV_TLS
+    unsigned char extra;
+    ssize_t n = read(fd, tls_key, sizeof tls_key);
+    int more = n == (ssize_t)sizeof tls_key && read(fd, &extra, 1) > 0;
+    close(fd);
+    if (n != (ssize_t)sizeof tls_key || more) {
+        fprintf(stderr, "%s: %s is not a key (it must be %d bytes)\n", progname, key_path, XNT_TLS_KEY_LEN);
+        return -1;
+    }
+    return 1;
+#else
+    close(fd);
+    fprintf(stderr, "%s: built without encryption: the key %s is not used\n", progname, key_path);
+    return 0;
+#endif
+}
+
 static int make_listener(const char *path, mode_t mode)
 {
     struct sockaddr_un sa;
@@ -261,6 +482,18 @@ int main(int argc, char **argv)
             usage(stdout);
             return 0;
         }
+        if (!strcmp(arg, "-k") || !strcmp(arg, "--key")) {
+            if (++i >= argc) {
+                usage(stderr);
+                return 2;
+            }
+            key_path = argv[i];
+            continue;
+        }
+        if (!strncmp(arg, "--key=", 6)) {
+            key_path = arg + 6;
+            continue;
+        }
         if (!strcmp(arg, "-m") || !strcmp(arg, "--mode")) {
             char *end;
 
@@ -316,6 +549,12 @@ int main(int argc, char **argv)
         pfds[i].events = POLLIN;
         fprintf(stderr, "%s: %s -> %s\n", progname, maps[i].listen_path, maps[i].target);
     }
+    if (key_path)
+#ifdef XNTSRV_TLS
+        fprintf(stderr, "%s: encrypting with the key %s\n", progname, key_path);
+#else
+        fprintf(stderr, "%s: built without encryption; the key %s is not used\n", progname, key_path);
+#endif
 
     for (;;) {
         if (poll(pfds, (nfds_t)nmaps, -1) < 0) {
@@ -341,12 +580,24 @@ int main(int argc, char **argv)
                 signal(SIGTERM, SIG_DFL);
                 for (int j = 0; j < nmaps; j++)
                     close(maps[j].fd);
+                int keyed = read_key();
+                if (keyed < 0)
+                    _exit(1);
                 host = connect_target(maps[i].target);
                 if (host < 0) {
                     fprintf(stderr, "%s: cannot reach %s: %s\n", progname,
                             maps[i].target, strerror(errno));
                     _exit(1);
                 }
+#ifdef XNTSRV_TLS
+                if (keyed) {
+                    SSL *ssl = tls_connect(host, maps[i].target);
+                    if (!ssl)
+                        _exit(1);
+                    relay_tls(client, ssl, host);
+                    _exit(0);
+                }
+#endif
                 relay(client, host);
                 _exit(0);
             }
