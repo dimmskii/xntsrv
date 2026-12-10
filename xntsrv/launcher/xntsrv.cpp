@@ -377,10 +377,12 @@ static void PutCounted(std::string *out, const std::string &bytes)
 }
 
 /* Make sure an Xauthority file with one MIT-MAGIC-COOKIE-1 entry exists.  The
- * entry uses the wildcard family so the same file serves the server (-auth)
- * and any client that points XAUTHORITY at it.  An existing file is kept, so
- * clients that already hold the cookie keep working across restarts. */
-static bool EnsureAuthFile(const wstring &path, unsigned display)
+ * entry uses the wildcard family and no display number, so the same file
+ * serves the server (-auth) and any client that points XAUTHORITY at it,
+ * whatever display the client names: a guest reaches this user's display N
+ * through a bridge socket of its own, usually :0.  An existing file is kept,
+ * so clients that already hold the cookie keep working across restarts. */
+static bool EnsureAuthFile(const wstring &path)
 {
     if (FileExists(path))
         return true;
@@ -391,8 +393,8 @@ static bool EnsureAuthFile(const wstring &path, unsigned display)
 
     std::string entry;
     entry.append(2, '\xff'); /* FamilyWild */
-    PutCounted(&entry, "");
-    PutCounted(&entry, std::to_string(display));
+    PutCounted(&entry, ""); /* address */
+    PutCounted(&entry, ""); /* display number: any */
     PutCounted(&entry, "MIT-MAGIC-COOKIE-1");
     PutCounted(&entry, cookie);
     return WriteNewFile(path, entry);
@@ -657,7 +659,7 @@ static int Run(int argc, wchar_t **argv)
             Err(L"cannot locate the local application data folder");
             return 1;
         }
-        if (!o.dryRun && !EnsureAuthFile(authFile, o.display)) {
+        if (!o.dryRun && !EnsureAuthFile(authFile)) {
             Err(L"cannot create " + authFile);
             return 1;
         }
