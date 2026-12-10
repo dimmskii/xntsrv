@@ -136,8 +136,10 @@ static inline int xnt_tls_configure(SSL_CTX *ctx)
     }
     /* Each connection starts from the key; nothing is resumed later. */
     SSL_CTX_set_options(ctx, SSL_OP_NO_TICKET);
-    /* One read per record rather than two (header, then body). */
+    /* One read per record rather than two (header, then body), and with a
+     * buffer that takes many records per read. */
     SSL_CTX_set_read_ahead(ctx, 1);
+    SSL_CTX_set_default_read_buffer_len(ctx, 256 * 1024);
     /* The relays retry a write from the same data, not the same buffer. */
     SSL_CTX_set_mode(ctx, SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER);
     return 1;

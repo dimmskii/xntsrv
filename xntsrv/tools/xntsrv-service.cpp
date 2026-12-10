@@ -13,7 +13,10 @@
  *
  * The wsl and tcp routes take encrypted connections and unencrypted ones on
  * the same ports, told apart by their first byte (TLS starts with 0x16, X
- * with 'l' or 'B', PulseAudio with 0).  An encrypted connection is TLS 1.3
+ * with 'l' or 'B', PulseAudio with 0), as each route's Encryption value
+ * allows (HKLM\SOFTWARE\XNTsrv\WSL or ...\TCP, a DWORD): 0 unencrypted
+ * only, 1 either, 2 (the default, also when the value is missing) encrypted
+ * only.  An encrypted connection is TLS 1.3
  * with a Windows user's key (user-key, see bridge/xntsrv-tls.h): the service
  * decrypts it and relays it to that user's display, whatever port it came in
  * on.  An unencrypted one goes where it always did.  Only 127.0.0.1 ever sees
@@ -307,6 +310,26 @@ static void InitTls()
     ReleaseSRWLockExclusive(&g_keysLock);
 }
 
+/* What a route asks of its connections: the DWORD Encryption under the
+ * route's settings key (HKLM\SOFTWARE\XNTsrv\WSL or ...\TCP).  Read for
+ * every connection, so a change applies at once.  Missing: enforce. */
+enum Encryption { kEncryptionDisabled = 0, kEncryptionOptional = 1, kEncryptionEnforced = 2 };
+
+static Encryption RouteEncryption()
+{
+    const wchar_t *key = lstrcmpW(g_service->mode, L"wsl") == 0 ? xnt::kWslKey : xnt::kTcpKey;
+    DWORD value = kEncryptionEnforced, size = sizeof value;
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, key, L"Encryption", RRF_RT_REG_DWORD, NULL, &value, &size) != ERROR_SUCCESS ||
+        value > kEncryptionEnforced)
+        value = kEncryptionEnforced;
+    return (Encryption)value;
+}
+
+static const wchar_t *EncryptionName(Encryption e)
+{
+    return e == kEncryptionDisabled ? L"0 (disabled)" : e == kEncryptionOptional ? L"1 (optional)" : L"2 (enforced)";
+}
+
 /* The first byte the client sends, without taking it; -1 if none comes in
  * time.  Every client speaks first: X and PulseAudio, and TLS. */
 static int FirstByte(SOCKET s)
@@ -329,61 +352,84 @@ static bool WaitSocket(SOCKET s, bool forWriting)
     return select(0, forWriting ? NULL : &set, forWriting ? &set : NULL, NULL, NULL) > 0;
 }
 
-static bool TlsWriteAll(SSL *ssl, SOCKET s, const char *buf, int len)
+/* After the handshake, TLS writes its records into memory, and they go to
+ * the client in one send: one call for a whole read's worth of records rather
+ * than one per 16 KB record.  Sends all of it on the non-blocking socket s. */
+static bool FlushOut(BIO *out, SOCKET s)
 {
+    char *data = NULL;
+    long len = BIO_get_mem_data(out, &data);
     while (len > 0) {
-        int n = SSL_write(ssl, buf, len);
+        int n = send(s, data, len > 0x40000000 ? 0x40000000 : (int)len, 0);
         if (n > 0) {
-            buf += n;
+            data += n;
             len -= n;
-            continue;
-        }
-        int err = SSL_get_error(ssl, n);
-        if (!((err == SSL_ERROR_WANT_WRITE && WaitSocket(s, true)) || (err == SSL_ERROR_WANT_READ && WaitSocket(s, false))))
+        } else if (n < 0 && WSAGetLastError() == WSAEWOULDBLOCK) {
+            if (!WaitSocket(s, true))
+                return false;
+        } else {
             return false;
+        }
     }
+    (void)BIO_reset(out);
     return true;
 }
 
-/* Send TLS's end-of-stream (close_notify); reading goes on. */
-static void TlsCloseWrite(SSL *ssl, SOCKET s)
+static bool TlsWriteAll(SSL *ssl, BIO *out, SOCKET s, const char *buf, int len)
 {
-    for (int tries = 0; tries < 16; tries++) {
-        int r = SSL_shutdown(ssl);
-        if (r >= 0 || SSL_get_error(ssl, r) != SSL_ERROR_WANT_WRITE || !WaitSocket(s, true))
-            return;
+    while (len > 0) {
+        int n = SSL_write(ssl, buf, len);
+        if (n <= 0)
+            return false; /* writing to memory cannot be told to wait */
+        buf += n;
+        len -= n;
     }
+    return FlushOut(out, s);
 }
 
 /* Relay() for an encrypted client: decrypt what it sends to `server`, and
- * encrypt what comes back, record by record as it arrives. */
+ * encrypt what comes back.  Decrypted records are gathered up to a buffer's
+ * worth and handed on in one send, as Relay() would. */
 static void RelayTls(SSL *ssl, SOCKET client, SOCKET server)
 {
     static const int kBuf = 65536;
     char *buf = (char *)HeapAlloc(GetProcessHeap(), 0, kBuf);
     bool open[2] = { true, true }; /* still reading from the client, from the server */
     u_long nonBlocking = 1;
+    BIO *out = BIO_new(BIO_s_mem());
 
+    if (!out) {
+        HeapFree(GetProcessHeap(), 0, buf);
+        return;
+    }
+    SSL_set0_wbio(ssl, out);
     ioctlsocket(client, FIONBIO, &nonBlocking);
     while (buf && (open[0] || open[1])) {
         /* Hand on everything TLS has decrypted or can read now. */
         while (open[0]) {
-            int n = SSL_read(ssl, buf, kBuf);
-            if (n > 0) {
-                if (!SendAll(server, buf, n)) {
-                    open[0] = open[1] = false;
+            int filled = 0, err = SSL_ERROR_NONE;
+            while (filled < kBuf) {
+                int n = SSL_read(ssl, buf + filled, kBuf - filled);
+                if (n <= 0) {
+                    err = SSL_get_error(ssl, n);
                     break;
                 }
-                continue;
+                filled += n;
             }
-            int err = SSL_get_error(ssl, n);
+            if (filled > 0 && !SendAll(server, buf, filled)) {
+                open[0] = open[1] = false;
+                break;
+            }
+            if (err == SSL_ERROR_NONE)
+                continue; /* the buffer filled: there may be more */
             if (err == SSL_ERROR_WANT_READ)
                 break;
-            if (err == SSL_ERROR_WANT_WRITE && WaitSocket(client, true))
-                continue;
             shutdown(server, SD_SEND); /* the client ended: pass it on */
             open[0] = false;
         }
+        /* Reading can make TLS answer (a key update, say). */
+        if (!FlushOut(out, client))
+            break;
         if (!open[0] && !open[1])
             break;
 
@@ -398,9 +444,10 @@ static void RelayTls(SSL *ssl, SOCKET client, SOCKET server)
         if (open[1] && FD_ISSET(server, &readable)) {
             int n = recv(server, buf, kBuf, 0);
             if (n <= 0) {
-                TlsCloseWrite(ssl, client);
+                SSL_shutdown(ssl); /* TLS's end-of-stream; reading goes on */
+                FlushOut(out, client);
                 open[1] = false;
-            } else if (!TlsWriteAll(ssl, client, buf, n)) {
+            } else if (!TlsWriteAll(ssl, out, client, buf, n)) {
                 open[0] = open[1] = false;
             }
         }
@@ -426,6 +473,20 @@ static DWORD WINAPI Connection(LPVOID param)
     SSL *ssl = NULL;
     TlsPeer peer;
     if (first < 0) {
+        closesocket(client);
+        return 0;
+    }
+    Encryption encryption = RouteEncryption();
+    std::wstring setting = std::wstring(lstrcmpW(g_service->mode, L"wsl") == 0 ? L"WSL" : L"TCP") +
+                           L"\\Encryption is " + EncryptionName(encryption);
+    if (first == 0x16 && encryption == kEncryptionDisabled) {
+        Log(std::wstring(L"encrypted connection for ") + channel.name + L" refused: " + setting);
+        closesocket(client);
+        return 0;
+    }
+    if (first != 0x16 && encryption == kEncryptionEnforced) {
+        Log(std::wstring(L"unencrypted connection for ") + channel.name + (from.empty() ? L"" : L" from " + from) +
+            L" refused: " + setting + L"; the guest's bridge needs the Windows user's user-key");
         closesocket(client);
         return 0;
     }

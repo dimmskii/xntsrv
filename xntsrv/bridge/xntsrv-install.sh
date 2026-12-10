@@ -42,7 +42,8 @@
 #                 Windows (guests other than WSL)
 #   user-key      the Windows user's key for encrypting what the bridge sends
 #                 (%LOCALAPPDATA%\XNTsrv\user-key), likewise; readable by
-#                 root only.  Until it is there the bridge sends unencrypted.
+#                 root only.  Until it is there the bridge sends unencrypted,
+#                 which XNTsrv refuses unless the route's Encryption is 1.
 #
 # Environment:
 #   XNTSRV_BASE_URL  where to fetch the other files from (default: this repository)
@@ -611,9 +612,9 @@ main() {
     elif [ -r "$KEY" ]; then
         say "encryption: with the key $KEY"
     elif is_wsl; then
-        say "encryption: the key $KEY appears when XNTsrv starts on Windows; until then, unencrypted"
+        say "encryption: the key $KEY appears when XNTsrv starts on Windows; until then the bridge cannot connect"
     else
-        say "encryption: copy %LOCALAPPDATA%\\XNTsrv\\user-key from Windows to $KEY (sudo install -m 0600 user-key $KEY); until then, unencrypted"
+        say "encryption: copy %LOCALAPPDATA%\\XNTsrv\\user-key from Windows to $KEY (sudo install -m 0600 user-key $KEY); until then the bridge cannot connect, unless HKLM\\SOFTWARE\\XNTsrv\\TCP\\Encryption is 1 on Windows"
     fi
     if audio_wanted; then
         say "audio: programs reach XNTsrv's audio server on Windows (check from a new terminal with: pactl info)"

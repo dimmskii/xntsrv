@@ -1,11 +1,13 @@
 # Checks whether the XNTsrv TCP service is relaying network connections to
-# 127.0.0.1:6000 (X), or with -Port 4713 to the audio server.
+# 127.0.0.1:6000 (X), or with -Port 4713 to the audio server, or refusing
+# them (an unencrypted connection while the route enforces encryption).
 #
 # A stand-in for the server holds the port on every address with address
 # reuse, as the stock server does, and tells each client where its connection
 # came from.  Connecting to this computer's network address then answers
 # "from=127.0.0.1" when the service took the connection and relayed it, and
-# "from=<network address>" when it went straight to the stand-in.
+# "from=<network address>" when it went straight to the stand-in.  A refused
+# connection is closed without an answer.
 #
 # Everything runs on one thread: a TCP connection completes before the
 # listener accepts it, so the script can connect first and accept afterwards.
@@ -13,7 +15,7 @@
 # The client speaks first, as X and PulseAudio clients do: the service waits
 # for a connection's first byte to tell an encrypted one from a plain one
 # before it connects onwards.
-param([Parameter(Mandatory)] [ValidateSet('relayed', 'direct')] [string] $Expect, [int] $Port = 6000)
+param([Parameter(Mandatory)] [ValidateSet('relayed', 'direct', 'refused')] [string] $Expect, [int] $Port = 6000)
 
 $ip = (Get-NetIPAddress -AddressFamily IPv4 |
     Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } |
@@ -25,7 +27,7 @@ $listener.Server.SetSocketOption([Net.Sockets.SocketOptionLevel]::Socket,
     [Net.Sockets.SocketOptionName]::ReuseAddress, $true)
 $listener.Start()
 
-$want = if ($Expect -eq 'relayed') { 'from=127.0.0.1' } else { "from=$ip" }
+$want = switch ($Expect) { 'relayed' { 'from=127.0.0.1' } 'direct' { "from=$ip" } 'refused' { '(closed)' } }
 $reply = ''
 # The service looks at addresses and settings every few seconds, so allow for that.
 foreach ($attempt in 1..15) {
@@ -51,8 +53,10 @@ foreach ($attempt in 1..15) {
             $accepted.Close()
         }
         $reply = (New-Object IO.StreamReader($client.GetStream())).ReadLine()
+        if ($null -eq $reply) { $reply = '(closed)' }
     } catch {
-        $reply = "error: $($_.Exception.Message)"
+        $reply = if ($_.Exception.InnerException -is [Net.Sockets.SocketException] -and
+            $_.Exception.InnerException.SocketErrorCode -eq 'ConnectionReset') { '(closed)' } else { "error: $($_.Exception.Message)" }
     } finally {
         if ($client) { $client.Close() }
     }

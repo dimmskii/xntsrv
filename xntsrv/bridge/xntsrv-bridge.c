@@ -35,6 +35,7 @@
 #include <netinet/tcp.h>
 #include <linux/vm_sockets.h>
 #include <fcntl.h>
+#include <time.h>
 
 #ifdef XNTSRV_TLS
 #include "xntsrv-tls.h"
@@ -222,44 +223,55 @@ static int wait_for(int fd, short events)
     return 1;
 }
 
-/* Write all of buf through TLS on the non-blocking socket fd. */
+/* After the handshake, TLS writes its records into memory (out), and they go
+ * to the socket in one write: one system call for a whole read's worth of
+ * records rather than one per 16 KB record, which costs on vsock. */
+static BIO *out;
+
+/* Write what TLS has produced to the non-blocking socket fd. */
+static int flush_out(int fd)
+{
+    char *data;
+    long len = BIO_get_mem_data(out, &data);
+
+    while (len > 0) {
+        ssize_t n = write(fd, data, (size_t)len);
+
+        if (n > 0) {
+            data += n;
+            len -= n;
+        } else if (n < 0 && errno == EINTR) {
+            continue;
+        } else if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            if (!wait_for(fd, POLLOUT))
+                return -1;
+        } else {
+            return -1;
+        }
+    }
+    (void)BIO_reset(out);
+    return 0;
+}
+
+/* Encrypt all of buf, and send it. */
 static int tls_write_all(SSL *ssl, int fd, const char *buf, size_t len)
 {
     while (len > 0) {
         int n = SSL_write(ssl, buf, len > 0x40000000 ? 0x40000000 : (int)len);
 
-        if (n > 0) {
-            buf += n;
-            len -= (size_t)n;
-            continue;
-        }
-        switch (SSL_get_error(ssl, n)) {
-        case SSL_ERROR_WANT_WRITE:
-            if (!wait_for(fd, POLLOUT))
-                return -1;
-            break;
-        case SSL_ERROR_WANT_READ:
-            if (!wait_for(fd, POLLIN))
-                return -1;
-            break;
-        default:
-            return -1;
-        }
+        if (n <= 0)
+            return -1; /* writing to memory cannot be told to wait */
+        buf += n;
+        len -= (size_t)n;
     }
-    return 0;
+    return flush_out(fd);
 }
 
 /* Send TLS's end-of-stream (close_notify); the socket stays open for reading. */
 static void tls_close_write(SSL *ssl, int fd)
 {
-    for (int tries = 0; tries < 16; tries++) {
-        int r = SSL_shutdown(ssl);
-
-        if (r >= 0)
-            return;
-        if (SSL_get_error(ssl, r) != SSL_ERROR_WANT_WRITE || !wait_for(fd, POLLOUT))
-            return;
-    }
+    SSL_shutdown(ssl);
+    flush_out(fd);
 }
 
 /* Copy both directions between `plain` and TLS on `fd`, until both have
@@ -269,32 +281,44 @@ static void relay_tls(int plain, SSL *ssl, int fd)
     static char buf[BUFSZ];
     int open_plain = 1, open_tls = 1; /* still reading from each side */
 
+    out = BIO_new(BIO_s_mem());
+    if (!out)
+        return;
+    SSL_set0_wbio(ssl, out);
     fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
     while (open_plain || open_tls) {
         struct pollfd p[2] = { { open_plain ? plain : -1, POLLIN, 0 }, { open_tls ? fd : -1, POLLIN, 0 } };
 
         /* Hand on everything TLS has already decrypted or can read now. */
         while (open_tls) {
-            int n = SSL_read(ssl, buf, sizeof buf);
+            /* Gather decrypted records up to a buffer's worth, and hand them
+             * on in one write. */
+            size_t filled = 0;
+            int err = SSL_ERROR_NONE;
 
-            if (n > 0) {
-                if (write_all(plain, buf, (size_t)n) < 0)
-                    return;
-                continue;
+            while (filled < sizeof buf) {
+                int n = SSL_read(ssl, buf + filled, (int)(sizeof buf - filled));
+
+                if (n <= 0) {
+                    err = SSL_get_error(ssl, n);
+                    break;
+                }
+                filled += (size_t)n;
             }
-            int err = SSL_get_error(ssl, n);
+            if (filled > 0 && write_all(plain, buf, filled) < 0)
+                return;
+            if (err == SSL_ERROR_NONE)
+                continue; /* the buffer filled: there may be more */
             if (err == SSL_ERROR_WANT_READ)
                 break;
-            if (err == SSL_ERROR_WANT_WRITE) {
-                if (!wait_for(fd, POLLOUT))
-                    return;
-                continue;
-            }
             /* close_notify, or the connection ended. */
             shutdown(plain, SHUT_WR);
             open_tls = 0;
             p[1].fd = -1;
         }
+        /* Reading can make TLS answer (a key update, say). */
+        if (flush_out(fd) < 0)
+            return;
         if (!open_plain && !open_tls)
             break;
         if (poll(p, 2, -1) < 0) {
@@ -337,6 +361,7 @@ static int has_aes(void)
 static unsigned char tls_key[XNT_TLS_KEY_LEN];
 static char tls_identity[XNT_TLS_IDENTITY_MAX];
 static int tls_cipher;
+static SSL_CTX *tls_ctx;
 
 static int use_key(SSL *ssl, const EVP_MD *md, const unsigned char **id, size_t *idlen, SSL_SESSION **sess)
 {
@@ -347,21 +372,16 @@ static int use_key(SSL *ssl, const EVP_MD *md, const unsigned char **id, size_t 
     return *sess != NULL;
 }
 
-/* Encrypt the connection to the host on `fd`.  Returns the TLS state, or
- * NULL after saying why. */
-static SSL *tls_connect(int fd, const char *target)
+/* Set up TLS once, in the parent, so that each connection's process starts
+ * with it (the first set-up costs a few milliseconds).  0 on failure. */
+static int tls_prepare(void)
 {
-    static SSL_CTX *ctx;
-    SSL *ssl;
-
-    if (!ctx) {
-        ctx = SSL_CTX_new(TLS_client_method());
-        if (!ctx || !xnt_tls_configure(ctx)) {
-            fprintf(stderr, "%s: cannot set up TLS\n", progname);
-            return NULL;
-        }
-        SSL_CTX_set_psk_use_session_callback(ctx, use_key);
+    tls_ctx = SSL_CTX_new(TLS_client_method());
+    if (!tls_ctx || !xnt_tls_configure(tls_ctx)) {
+        fprintf(stderr, "%s: cannot set up TLS\n", progname);
+        return 0;
     }
+    SSL_CTX_set_psk_use_session_callback(tls_ctx, use_key);
     /* XNTSRV_TLS_CIPHER=aes or chacha overrides the choice (for tests). */
     const char *forced = getenv("XNTSRV_TLS_CIPHER");
     if (forced && !strcmp(forced, "aes"))
@@ -370,9 +390,18 @@ static SSL *tls_connect(int fd, const char *target)
         tls_cipher = XNT_TLS_CHACHA;
     else
         tls_cipher = has_aes() ? XNT_TLS_AES : XNT_TLS_CHACHA;
-    if (!xnt_tls_identity(tls_key, tls_cipher, tls_identity))
+    return 1;
+}
+
+/* Encrypt the connection to the host on `fd`.  Returns the TLS state, or
+ * NULL after saying why. */
+static SSL *tls_connect(int fd, const char *target)
+{
+    SSL *ssl;
+
+    if (!tls_ctx)
         return NULL;
-    ssl = SSL_new(ctx);
+    ssl = SSL_new(tls_ctx);
     if (!ssl || !xnt_tls_client_cipher(ssl, tls_cipher) || !SSL_set_fd(ssl, fd) || SSL_connect(ssl) != 1) {
         fprintf(stderr, "%s: the encrypted connection to %s failed (is the key the Windows user's current user-key?)\n",
                 progname, target);
@@ -392,10 +421,8 @@ static int read_key(void)
         return 0;
     int fd = open(key_path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) {
-        if (errno == ENOENT) {
-            fprintf(stderr, "%s: no key at %s yet: this connection is not encrypted\n", progname, key_path);
+        if (errno == ENOENT)
             return 0;
-        }
         fprintf(stderr, "%s: cannot read the key %s: %s\n", progname, key_path, strerror(errno));
         return -1;
     }
@@ -408,12 +435,33 @@ static int read_key(void)
         fprintf(stderr, "%s: %s is not a key (it must be %d bytes)\n", progname, key_path, XNT_TLS_KEY_LEN);
         return -1;
     }
+    if (!xnt_tls_identity(tls_key, tls_cipher, tls_identity))
+        return -1;
     return 1;
 #else
     close(fd);
     fprintf(stderr, "%s: built without encryption: the key %s is not used\n", progname, key_path);
     return 0;
 #endif
+}
+
+/* The key as last read, in the parent.  Reading it through /mnt/c (WSL)
+ * takes milliseconds, so it is read again at most every KEY_REFRESH seconds,
+ * when a connection comes: a new key takes effect within that time. */
+#define KEY_REFRESH 10
+static int key_state;    /* what read_key() last said */
+static time_t key_read; /* when, by the monotonic clock; 0: never */
+
+static int current_key(void)
+{
+    struct timespec t;
+
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    if (key_read == 0 || t.tv_sec - key_read >= KEY_REFRESH) {
+        key_state = read_key();
+        key_read = t.tv_sec > 0 ? t.tv_sec : 1;
+    }
+    return key_state;
 }
 
 static int make_listener(const char *path, mode_t mode)
@@ -551,7 +599,11 @@ int main(int argc, char **argv)
     }
     if (key_path)
 #ifdef XNTSRV_TLS
+    {
+        if (!tls_prepare())
+            cleanup(0);
         fprintf(stderr, "%s: encrypting with the key %s\n", progname, key_path);
+    }
 #else
         fprintf(stderr, "%s: built without encryption; the key %s is not used\n", progname, key_path);
 #endif
@@ -572,6 +624,7 @@ int main(int argc, char **argv)
             client = accept4(maps[i].fd, NULL, NULL, SOCK_CLOEXEC);
             if (client < 0)
                 continue;
+            int keyed = current_key();
             pid = fork();
             if (pid == 0) {
                 int host;
@@ -580,9 +633,11 @@ int main(int argc, char **argv)
                 signal(SIGTERM, SIG_DFL);
                 for (int j = 0; j < nmaps; j++)
                     close(maps[j].fd);
-                int keyed = read_key();
                 if (keyed < 0)
                     _exit(1);
+                if (keyed == 0 && key_path)
+                    fprintf(stderr, "%s: no key at %s yet: this connection is not encrypted"
+                            " (an XNTsrv route set to enforce encryption refuses it)\n", progname, key_path);
                 host = connect_target(maps[i].target);
                 if (host < 0) {
                     fprintf(stderr, "%s: cannot reach %s: %s\n", progname,

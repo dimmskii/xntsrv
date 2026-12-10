@@ -81,8 +81,10 @@ inline const Channel &kAudioChannel = kChannels[1];
 
 /* Machine-wide registry entries, all under HKEY_LOCAL_MACHINE. */
 const wchar_t kInstallKey[] = L"SOFTWARE\\XNTsrv";
-/* Settings of the XNTsrv TCP service. */
+/* Settings of the XNTsrv TCP and WSL services (each has Encryption: 0, 1 or
+ * 2; the TCP one also Audio and Listen). */
 const wchar_t kTcpKey[] = L"SOFTWARE\\XNTsrv\\TCP";
+const wchar_t kWslKey[] = L"SOFTWARE\\XNTsrv\\WSL";
 const wchar_t kAppPathsKey[] = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\xntsrv.exe";
 /* Windows only delivers guest connections over the Hyper-V socket to
  * registered service IDs.  A vsock port's ID is this template with the port

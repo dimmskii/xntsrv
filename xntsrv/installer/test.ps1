@@ -170,8 +170,28 @@ Check 'the TCP service listens for a display given to a user (:5, 6005)' (WaitFo
 $ip = (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -ne '127.0.0.1' -and $_.AddressState -eq 'Preferred' -and $_.IPAddress -notlike '169.254.*' } | Select-Object -First 1).IPAddress
 if ($ip) {
     $env:XAUTHORITY = Join-Path $env:LOCALAPPDATA 'XNTsrv\Xauthority'
+    # Encryption is enforced unless the route says otherwise (TCP\Encryption).
+    $tcpKey = 'HKLM:\SOFTWARE\XNTsrv\TCP'
+    if (-not (Test-Path $tcpKey)) { New-Item $tcpKey -Force | Out-Null }
+    function SetEncryption($value) {
+        if ($null -eq $value) { Remove-ItemProperty $tcpKey -Name Encryption -ErrorAction SilentlyContinue }
+        else { New-ItemProperty $tcpKey -Name Encryption -Value $value -PropertyType DWord -Force | Out-Null }
+    }
     $info = & "$dir\xwininfo.exe" -root -display "${ip}:0" 2>&1 | Out-String
-    Check "an X client reaches the server through the TCP service at ${ip}:0" ($info -match 'Width: \d+')
+    Check "encryption enforced (the default): an unencrypted X client is refused at ${ip}:0" ($info -notmatch 'Width: \d+')
+    SetEncryption 1
+    $info = & "$dir\xwininfo.exe" -root -display "${ip}:0" 2>&1 | Out-String
+    Check "encryption optional (1): an unencrypted X client reaches the server through the TCP service at ${ip}:0" ($info -match 'Width: \d+')
+    if ($Probe -and (Test-Path $Probe)) {
+        $out = & $Probe $ip 6000 2>&1 | Out-String
+        Check 'encryption optional (1): an encrypted one too' ($LASTEXITCODE -eq 0 -and $out -match 'X server: Success')
+        SetEncryption 0
+        $null = & $Probe $ip 6000 2>&1
+        Check 'encryption disabled (0): an encrypted client is refused' ($LASTEXITCODE -eq 2)
+        $info = & "$dir\xwininfo.exe" -root -display "${ip}:0" 2>&1 | Out-String
+        Check 'encryption disabled (0): an unencrypted one gets through' ($info -match 'Width: \d+')
+    }
+    SetEncryption $null
     if ($Probe -and (Test-Path $Probe)) {
         # Encrypted: TLS 1.3 with this user's key, as the bridge does it.
         $out = & $Probe $ip 6000 2>&1 | Out-String
