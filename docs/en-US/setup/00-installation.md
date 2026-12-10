@@ -16,7 +16,7 @@ You need Windows 10 or 11 (64-bit) with WSL 2. Linux machines other than WSL (VM
    | **Bridge services** → **Services** | The **XNTsrv Session** service, which starts your X server when you log in; the **XNTsrv WSL** service, which carries your WSL distributions' connections, encrypted, over the Hyper-V socket; and the **XNTsrv TCP** service, for Linux machines on the local network (disabled until you enable it). |
    | **Bridge services** → **Files for Linux guests** | The bridge, built with OpenSSL 3.5, which the Linux install script takes from here; without it, the script builds one from source. |
    | **Audio** | The sound server (PulseAudio). |
-   | **Add to PATH** | Off unless ticked: puts the install folder on the system PATH, so `xntsrv` and the X tools (`xauth`, `xhost` and others) work from any prompt. They then come first on PATH, ahead of other programs of the same name (PuTTY's `plink`, say). |
+   | **Add to PATH** | Off unless ticked: puts the install folder on the system PATH, so `xntsrv` and the X tools (`xauth`, `xhost` and others) work from any prompt. It goes at the end of PATH, so programs of the same name that are already on it (PuTTY's `plink`, say) keep coming first. |
 
    A new install enables the Session and WSL services; an upgrade keeps your choices and the services' settings. For a silent install, `/S` takes `/NOSERVICES`, `/NOGUEST`, `/NOAUDIO` and `/PATH`, or the opposites (`/SERVICES`, `/GUEST`, `/AUDIO`, `/NOPATH`), and `/TCP` also enables the TCP service.
 

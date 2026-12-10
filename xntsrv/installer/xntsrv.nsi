@@ -171,8 +171,9 @@ Section "Audio" SecAudio
 SectionEnd
 
 ; Off unless chosen: the install folder also holds X's own tools (xauth,
-; xhost, plink and others), which would come first on PATH.  -Register adds
-; it (xntsrv-register --path), in full, without NSIS's string length limit.
+; xhost, plink and others), which take any of those names no earlier PATH
+; entry has.  -Register appends it (xntsrv-register --path), in full,
+; without NSIS's string length limit.
 Section /o "Add to PATH" SecPath
 SectionEnd
 
