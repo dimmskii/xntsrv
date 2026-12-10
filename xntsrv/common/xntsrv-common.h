@@ -40,15 +40,22 @@ const ServiceInfo kServices[] = {
       L"Carries connections from the network to the XNTsrv X server. Not started unless you start it. "
       L"Listens on every network address of this computer, or only on the addresses and adapter names "
       L"listed in HKLM\\SOFTWARE\\XNTsrv\\TCP, value Listen." },
+    /* Taken out while the VMware (VMCI) route is broken: the guest's
+     * connection is refused (EINVAL, "Could not attach to queue pair with
+     * -10") and it is unknown which VMware, driver or Windows versions are at
+     * fault (TODO item 10).  VMware guests use XNTsrv TCP meanwhile.  The
+     * code is kept, switched off, in xntsrv-service.cpp.
     { L"XNTsrvVMware", L"vmware", L"XNTsrv VMware", false,
       L"Carries connections from VMware virtual machines on this computer to the XNTsrv X server over the "
       L"VMware (VMCI) socket. Not started unless you start it. Needs VMware Workstation or Player installed." },
+     */
     { L"XNTsrvSession", L"session", L"XNTsrv Session", true,
       L"Runs the XNTsrv X server for each user while they are logged in, and starts it again if it ends. "
       L"Stopping this service closes the servers it started, and the Linux programs shown on them." },
 };
-/* Services earlier versions installed; removed on register and unregister. */
-const wchar_t *const kRetiredServices[] = { L"XNTsrv" };
+/* Services earlier versions installed; removed on register and unregister.
+ * XNTsrvVMware returns to kServices when the VMware route works. */
+const wchar_t *const kRetiredServices[] = { L"XNTsrv", L"XNTsrvVMware" };
 
 /* The X server's TCP port is this plus the display number. */
 const unsigned kXBasePort = 6000;

@@ -18,10 +18,13 @@ check() {
 }
 
 # Run a script the way the README shows it: piped into a root shell.  The
-# settings make it take the other files from this checkout and skip the WSL
-# check; they are passed explicitly because sudo does not keep the environment.
-# Extra NAME=VALUE arguments are added to them.
-piped() { script=$1; shift; sudo env XNTSRV_BASE_URL="file://$here" XNTSRV_FORCE=1 "$@" bash <"$here/$script"; }
+# setting makes it take the other files from this checkout; it is passed
+# explicitly because sudo does not keep the environment.  Extra NAME=VALUE
+# arguments are added to it.  The first install names the vsock route, which
+# skips the WSL checks; the later ones keep the route it saved.
+piped() { script=$1; shift; sudo env XNTSRV_BASE_URL="file://$here" "$@" bash <"$here/$script"; }
+
+unit_has() { grep -q -- "$1" /etc/systemd/system/xntsrv-bridge.service; }
 
 connects() { python3 -c "import socket; socket.socket(socket.AF_UNIX).connect('$1')"; }
 
@@ -46,15 +49,18 @@ audio_installed() {
     check "$1: PulseAudio client tools installed" command -v pactl
 }
 
-piped xntsrv-install.sh
+piped xntsrv-install.sh XNTSRV_ROUTE=vsock
 installed install
 audio_installed install
+check 'install: X over vsock' unit_has '/tmp/.X11-unix/X0=vsock:2:106000'
+check 'install: route saved' grep -qx 'XNTSRV_ROUTE=vsock' /usr/local/lib/xntsrv/route
 piped xntsrv-install.sh
 installed "install again"
 audio_installed "install again"
 piped xntsrv-update.sh
 installed update
 audio_installed update
+check 'update: still vsock' unit_has '/tmp/.X11-unix/X0=vsock:2:106000'
 
 # Without audio: X only.
 piped xntsrv-install.sh XNTSRV_AUDIO=no
@@ -63,6 +69,20 @@ check 'no audio: no audio socket' sh -c '! [ -e /run/xntsrv/pulse/native ]'
 check 'no audio: profile leaves PULSE_SERVER unset' env -i sh -c '. /etc/profile.d/xntsrv.sh; [ -z "${PULSE_SERVER:-}" ]'
 piped xntsrv-install.sh
 audio_installed "audio again"
+
+# The tcp route (everything but WSL), to a given host and display N: X on
+# 6000+N, sound on 4713+N.  Kept by an update.
+piped xntsrv-install.sh XNTSRV_ROUTE=tcp XNTSRV_HOST=127.0.0.1 XNTSRV_DISPLAY=3
+installed tcp
+audio_installed tcp
+check 'tcp: X to display 3' unit_has '/tmp/.X11-unix/X0=tcp:127.0.0.1:6003'
+check 'tcp: sound to display 3' unit_has '/run/xntsrv/pulse/native=tcp:127.0.0.1:4716'
+piped xntsrv-update.sh
+installed 'tcp update'
+check 'tcp update: same host and display' unit_has '/tmp/.X11-unix/X0=tcp:127.0.0.1:6003'
+check 'tcp: rejects a bad display' sh -c "! sudo env XNTSRV_ROUTE=tcp XNTSRV_DISPLAY=64 bash <'$here/xntsrv-install.sh' 2>/dev/null"
+piped xntsrv-install.sh XNTSRV_ROUTE=vsock
+check 'back to vsock' unit_has '/tmp/.X11-unix/X0=vsock:2:106000'
 
 # A mapping set in the config file replaces the default ones.
 sudo mkdir -p /etc/xntsrv
@@ -85,8 +105,11 @@ check 'uninstall: socket removed' sh -c '! [ -e /tmp/.X11-unix/X0 ]'
 check 'uninstall: audio socket removed' sh -c '! [ -e /run/xntsrv/pulse/native ]'
 check 'uninstall again: nothing to do' sh -c "sudo bash <'$here/xntsrv-uninstall.sh' | grep -q 'nothing was installed'"
 
-# Refuses to run on a machine that is not WSL unless told otherwise.
-check 'refuses outside WSL' sh -c "! sudo bash <'$here/xntsrv-install.sh' 2>/dev/null"
+# Outside WSL it takes the tcp route, and stops when XNTsrv TCP answers
+# nowhere it looks and no host is given.
+check 'outside WSL: tcp, refused when nothing answers' sh -c \
+    "sudo bash <'$here/xntsrv-install.sh' 2>&1 | grep -q 'XNTsrv TCP does not answer'"
+check 'outside WSL: nothing installed' sh -c '! [ -e /usr/local/lib/xntsrv ]'
 check 'refuses without root' sh -c "! bash <'$here/xntsrv-install.sh' 2>/dev/null"
 
 echo 'all install script checks passed'

@@ -10,7 +10,7 @@ It is based on [VcXsrv](https://github.com/marchaesen/vcxsrv).
 
 ## Installation
 
-You need Windows 10 or 11 (64-bit) with WSL 2. Linux virtual machines under VMware are supported too; see [VMware guests](#vmware-guests).
+You need Windows 10 or 11 (64-bit) with WSL 2. Other Linux machines, virtual machines under VMware among them, reach XNTsrv over the network; see [Other Linux machines and VMware guests](#other-linux-machines-and-vmware-guests). VMware's own socket route: $\color{red}{\textbf{Currently broken}}$ (see [VMware status](#vmware-status)).
 
 ### Step 1: Windows
 
@@ -60,14 +60,27 @@ Uninstalling leaves the distribution packages installed for sound.
 
 You can skip this step only if you reach the server over the network instead (see [Routes](#routes)).
 
-#### VMware guests
+#### Other Linux machines and VMware guests
 
-The same script works in a Linux virtual machine under VMware Workstation or Player, which reaches Windows through VMware's own socket instead of Hyper-V's. Three things differ from WSL:
+The same script works on any other Linux machine, a virtual machine under VMware Workstation or Player for one. Outside WSL it sets the bridge up to reach Windows over the network, through the **XNTsrv TCP** service (see [Routes](#routes)). VMware's own socket (VMCI) would avoid the network, but that route is $\color{red}{\textbf{Currently broken}}$ for now; see [VMware status](#vmware-status).
 
-1. On Windows, start the **XNTsrv VMware** service in `services.msc` (set it to Automatic to keep it).
-2. The guest cannot read the authentication cookies from Windows by itself. Copy `%LOCALAPPDATA%\XNTsrv\Xauthority` from Windows to `/etc/xntsrv/Xauthority` in the guest, and `%LOCALAPPDATA%\XNTsrv\pulse-cookie` to `/etc/xntsrv/pulse-cookie`, readable by the users who should have access.
-3. If the guest runs its own X server on display `:0`, give the bridge different sockets in `/etc/xntsrv/bridge.conf`, for example `XNTSRV_BRIDGE_ARGS="/tmp/.X11-unix/X1=vsock:2:106000 /run/xntsrv/pulse/native=vsock:2:104713"`, and use `DISPLAY=:1`.
-4. A desktop guest usually runs its own sound server (PipeWire or PulseAudio). The profile then leaves `PULSE_SERVER` alone, and programs keep using the guest's own sound devices.
+What differs from WSL:
+
+1. On Windows, start the **XNTsrv TCP** service in `services.msc` (set it to Automatic to keep it). For sound too, add the `Audio` value (`REG_DWORD`, 1) under `HKLM\SOFTWARE\XNTsrv\TCP` and restart the service.
+2. Run the install script with the service running. It looks for Windows at the guest's default gateway and at the first address of each of its networks (where VMware puts the host on its NAT and host-only networks). If it does not find it, name the Windows computer, and your Windows user's display if it is not `:0` (each Windows user gets their own; the first to log on gets `:0`, the next `:1`):
+
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/dimmskii/xntsrv/master/xntsrv/bridge/xntsrv-install.sh | sudo env XNTSRV_HOST=192.168.56.1 XNTSRV_DISPLAY=1 bash
+   ```
+
+   The bridge then sends X to port 6000+N on that host and sound to 4713+N. The choice is kept in `/usr/local/lib/xntsrv/route`, so the update script keeps it. `XNTSRV_ROUTE=tcp` gives the same setup inside WSL.
+3. The guest cannot read the authentication cookies from Windows by itself. Copy `%LOCALAPPDATA%\XNTsrv\Xauthority` from Windows to `/etc/xntsrv/Xauthority` in the guest, and `%LOCALAPPDATA%\XNTsrv\pulse-cookie` to `/etc/xntsrv/pulse-cookie`, readable by the users who should have access.
+4. If the guest runs its own X server on display `:0`, give the bridge different sockets in `/etc/xntsrv/bridge.conf`, for example `XNTSRV_BRIDGE_ARGS="/tmp/.X11-unix/X1=tcp:192.168.56.1:6000 /run/xntsrv/pulse/native=tcp:192.168.56.1:4713"`, and use `DISPLAY=:1`.
+5. A desktop guest usually runs its own sound server (PipeWire or PulseAudio). The profile then leaves `PULSE_SERVER` alone, and programs keep using the guest's own sound devices.
+
+#### VMware status
+
+The **XNTsrv VMware** service, which listens on VMware's own socket (VMCI), is $\color{red}{\textbf{Currently broken}}$. It is not installed for now, and the install script never chooses that route by itself. On the one machine tried (VMware Workstation, Ubuntu 24.04 guest) the guest's connection is refused with `EINVAL`, and the guest kernel logs `Could not attach to queue pair with -10`. Before it comes back it needs testing across VMware Workstation and Player versions, VMCI and vsock driver versions on both sides (`vmci.sys`, the guest's `vmw_vsock_vmci_transport` and open-vm-tools), Windows builds, and guest kernels. Until then VMware guests use XNTsrv TCP, as above. See item 10 in [TODO.md](../TODO.md).
 
 ## Usage
 
@@ -99,13 +112,13 @@ Authentication is on: programs must present a cookie that XNTsrv creates in your
 
 ### Sound
 
-The server starts a sound server (PulseAudio) along with it, hidden, which ends when the X server does. Linux programs play through Windows' default output device and record from its default input (the microphone). The sound server listens on this computer only, behind its own cookie (`%LOCALAPPDATA%\XNTsrv\pulse-cookie`), to which the install script points `PULSE_COOKIE`. The XNTsrv WSL and VMware services carry its connections; the TCP service carries them only when you set the `Audio` value (`REG_DWORD`, 1) under `HKLM\SOFTWARE\XNTsrv\TCP`, since the microphone is behind it.
+The server starts a sound server (PulseAudio) along with it, hidden, which ends when the X server does. Linux programs play through Windows' default output device and record from its default input (the microphone). The sound server listens on this computer only, behind its own cookie (`%LOCALAPPDATA%\XNTsrv\pulse-cookie`), to which the install script points `PULSE_COOKIE`. The XNTsrv WSL service carries its connections; the TCP service carries them only when you set the `Audio` value (`REG_DWORD`, 1) under `HKLM\SOFTWARE\XNTsrv\TCP`, since the microphone is behind it.
 
 It is left out when you start the server with `xntsrv -A` (`--no-audio`), when the Audio component is not installed, and when something on this computer already answers on its port (4713), such as a PulseAudio server of your own, which is then used instead. Its log is `%LOCALAPPDATA%\XNTsrv\audio\pulseaudio.log`.
 
 Check from WSL with `pactl info`: it should name the server `pulseaudio` and an output called `windows`.
 
-With several users logged in at once, only the first user's sound server can run, as with the X server.
+With several users logged in at once, each user's sound server runs beside their X server, on port 4713+N for display N.
 
 ### If something does not work
 
@@ -124,6 +137,7 @@ On the Windows side, check that **XNTsrv WSL** is running in `services.msc`, and
 |---|---|
 | `Can't open display` at once | The bridge is not running, or `DISPLAY` is not set in this terminal. |
 | `Can't open display`, and the bridge log says `cannot reach vsock:2:106000` | The XNTsrv WSL service is stopped, or WSL was not restarted after installing. |
+| `Can't open display`, and the bridge log says `cannot reach tcp:…` | Outside WSL: the XNTsrv TCP service is stopped, the Windows address has changed (run the install script again with `XNTSRV_HOST`), or the guest is not on Windows' local subnet, which the firewall rule requires. |
 | `Can't open display`, nothing in the bridge log | The X server is not running. Check that XNTsrv Session is running in `services.msc`; it starts the server and starts it again if it ends. |
 | `Authorization required` or `No protocol specified` | `XAUTHORITY` does not point at your cookie. |
 | `pactl info` says `Connection failure: Connection refused` | The X server is not running, or was started with `-A`, or the Audio component is not installed. |
@@ -137,8 +151,8 @@ The X server and the sound server listen only on this computer (`127.0.0.1`). Ea
 |---|---|---|
 | XNTsrv WSL | with Windows | The Hyper-V socket of the running WSL virtual machine. Follows WSL restarts. |
 | XNTsrv TCP | only when you start it | This computer's network addresses, limited to the local subnet by a firewall rule. To restrict it further, list addresses or adapter names in the `Listen` value (`REG_MULTI_SZ`) under `HKLM\SOFTWARE\XNTsrv\TCP`. Carries sound only when the `Audio` value there is 1. Serves display `:0` on port 6000 and each user's display N on 6000+N (sound on 4713+N), so a guest reaches the user it belongs to with `DISPLAY=host:N`, or `tcp:host:600N` in the bridge's settings. |
-| XNTsrv VMware | only when you start it | The VMware (VMCI) socket, for Linux virtual machines under VMware Workstation or Player on this computer. Not working yet: on the one real machine tried, the guest could not open the connection. Use XNTsrv TCP from VMware guests for now. |
-| XNTsrv Session | with Windows | Not a route: runs the X server for each user while they are logged in, starting it again if it ends. Stopping or restarting it closes those servers and the Linux programs on them. Each user gets a display of their own (the first user `:0`, the next `:1`, and so on), so several users' servers run side by side; for now only display `:0` can be reached from guests. |
+| XNTsrv VMware | not installed | $\color{red}{\textbf{Currently broken}}$ (see [VMware status](#vmware-status)). The VMware (VMCI) socket, for Linux virtual machines under VMware Workstation or Player on this computer. VMware guests use XNTsrv TCP for now. |
+| XNTsrv Session | with Windows | Not a route: runs the X server for each user while they are logged in, starting it again if it ends. Stopping or restarting it closes those servers and the Linux programs on them. Each user gets a display of their own (the first user `:0`, the next `:1`, and so on), so several users' servers run side by side. A WSL distribution reaches the display of the Windows user it runs for; other guests choose theirs with `XNTSRV_DISPLAY` when installing the bridge. |
 
 ### Command line
 

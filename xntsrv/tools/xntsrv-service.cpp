@@ -18,7 +18,9 @@
  *   tcp      Listens on this computer's network addresses (never loopback) and
  *            follows them as adapters come and go.  Limited to the addresses
  *            or adapter names in HKLM\SOFTWARE\XNTsrv\TCP\Listen when set.
- *   vmware   Listens on the VMware (VMCI) socket, which Linux guests under
+ *   vmware   Switched off, and not installed as a service, while it does not
+ *            work (TODO item 10); VMware guests use the tcp mode meanwhile.
+ *            Listens on the VMware (VMCI) socket, which Linux guests under
  *            VMware Workstation or Player reach as the same vsock address the
  *            WSL bridge uses.  Idle when VMware is not installed.
  *   session  Starts the X server (xntsrvw.exe) for each user when they log in,
@@ -433,6 +435,15 @@ static void ServeWsl()
 
 /* ---- vmware mode ------------------------------------------------------- */
 
+/* Switched off: broken.  On the one machine tried (VMware Workstation, Ubuntu
+ * 24.04 guest) the guest's connection fails with EINVAL and its kernel logs
+ * "Could not attach to queue pair with -10".  Before switching it back on,
+ * find out which VMware Workstation and Player versions, VMCI driver versions,
+ * Windows builds and guest kernels it works with (TODO item 10), and put
+ * XNTsrvVMware back in xnt::kServices.  VMware guests use the tcp mode
+ * meanwhile. */
+#if 0
+
 /* VMware's socket family has no fixed number: its driver, installed with
  * Workstation or Player, hands it out through a device.  Returns -1 when the
  * driver is not there.  The device name, control code and address layout are
@@ -513,6 +524,7 @@ static void ServeVmware()
     }
     CloseAll(&listeners);
 }
+#endif /* vmware mode */
 
 /* ---- tcp mode ---------------------------------------------------------- */
 
@@ -986,8 +998,10 @@ static void Serve()
         ServeWsl();
     else if (lstrcmpW(g_service->mode, L"tcp") == 0)
         ServeTcp();
+#if 0 /* vmware mode: switched off, see above */
     else if (lstrcmpW(g_service->mode, L"vmware") == 0)
         ServeVmware();
+#endif
     else
         ServeSession();
     WSACleanup();

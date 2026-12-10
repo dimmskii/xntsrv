@@ -59,11 +59,11 @@ expect(0 "AUTO_START" sc qc XNTsrvWSL)
 # The other routes are installed but stay off until someone starts them.
 expect(0 "RUNNING" sc query XNTsrvSession)
 expect(0 "AUTO_START" sc qc XNTsrvSession)
-foreach(svc TCP VMware)
-  expect(0 "STOPPED" sc query XNTsrv${svc})
-  expect(0 "DEMAND_START" sc qc XNTsrv${svc})
-endforeach()
+expect(0 "STOPPED" sc query XNTsrvTCP)
+expect(0 "DEMAND_START" sc qc XNTsrvTCP)
 expect(1060 "" sc query XNTsrv)
+# Switched off while the VMware route is broken (TODO item 10).
+expect(1060 "" sc query XNTsrvVMware)
 expect(0 "ElementName +REG_SZ +XNTsrv X" reg query "${HV}")
 expect(0 "ElementName +REG_SZ +XNTsrv audio" reg query "${HV_AUDIO}")
 expect(0 "xntsrv\\.exe" reg query "${APP}" /ve)
@@ -71,13 +71,13 @@ expect(0 "InstallDir" reg query "HKLM\\SOFTWARE\\XNTsrv")
 expect(0 "Block.*xntsrv-server.exe|xntsrv-server.exe.*Block" ${FW} verbose)
 expect(0 "LocalSubnet.*(6000-6063,4713-4776|4713-4776,6000-6063).*Allow" ${FW_TCP} verbose)
 
-# The VMware service on a machine without VMware starts, idles and stops.
-foreach(svc VMware)
-  expect(0 "" sc start XNTsrv${svc})
-  execute_process(COMMAND ${CMAKE_COMMAND} -E sleep 2)
-  expect(0 "RUNNING" sc query XNTsrv${svc})
-  expect(0 "" sc stop XNTsrv${svc})
-endforeach()
+# The VMware service is switched off while the VMware route is broken (TODO
+# item 10).  When it returns: on a machine without VMware it starts, idles
+# and stops.
+# expect(0 "" sc start XNTsrvVMware)
+# execute_process(COMMAND ${CMAKE_COMMAND} -E sleep 2)
+# expect(0 "RUNNING" sc query XNTsrvVMware)
+# expect(0 "" sc stop XNTsrvVMware)
 
 # The TCP route: off, on, limited to an address this machine does not have,
 # unlimited again, off.
