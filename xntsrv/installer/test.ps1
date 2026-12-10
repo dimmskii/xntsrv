@@ -134,7 +134,13 @@ if (Test-Path $plog) { Write-Output '--- pulseaudio.log'; Get-Content $plog -Tai
 $env:XAUTHORITY = Join-Path $env:TEMP 'no-such-cookie'
 foreach ($address in '127.0.0.1:0', 'localhost:0', '[::1]:0') {
     $info = & "$dir\xwininfo.exe" -root -display $address 2>&1 | Out-String
-    Check "a client without the cookie is refused at $address" ($info -notmatch 'Width: \d+')
+    $refused = $info -notmatch 'Width: \d+'
+    Check "a client without the cookie is refused at $address" $refused
+    if (-not $refused) {
+        $cookie = Get-Item (Join-Path $env:LOCALAPPDATA 'XNTsrv\Xauthority') -ErrorAction SilentlyContinue
+        Write-Output "  cookie file: $(if ($cookie) { "$($cookie.Length) bytes, written $($cookie.LastWriteTime.ToString('HH:mm:ss.fff'))" } else { 'missing' }); servers: $(@(Get-Process xntsrv-server -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Id) started $($_.StartTime.ToString('HH:mm:ss.fff'))" }) -join ', ')"
+        Write-Output "  client got: $(($info -split "`r?`n" | Select-Object -First 3) -join ' / ')"
+    }
 }
 # The server's own window manager and clipboard connect to it as clients.  If
 # they were refused it would give up after about 25 seconds, so see it outlive that.
@@ -225,6 +231,21 @@ if ($byService) {
         -not (Get-Process xntsrv-server, xntsrv-appearance, pulseaudio, xntsrvw -ErrorAction SilentlyContinue) } 15)
     Start-Service XNTsrvSession
     Check 'starting the Session service starts the server' (WaitFor { (ServerIds).Count -eq 1 } 30)
+
+    # A cookie file with no cookie in it (a write cut short) would let local
+    # clients in without one; the launcher replaces it.
+    Stop-Service XNTsrvSession
+    $null = WaitFor { (ServerIds).Count -eq 0 } 15
+    $cookiePath = Join-Path $env:LOCALAPPDATA 'XNTsrv\Xauthority'
+    Set-Content -Path $cookiePath -Value $null -NoNewline
+    Start-Service XNTsrvSession
+    $null = WaitFor { (ServerIds).Count -eq 1 } 30
+    Start-Sleep -Seconds 5
+    Check 'an empty cookie file is replaced by a real one' ((Get-Item $cookiePath).Length -ge 44)
+    $env:XAUTHORITY = Join-Path $env:TEMP 'no-such-cookie'
+    $info = & "$dir\xwininfo.exe" -root -display 127.0.0.1:0 2>&1 | Out-String
+    Check 'after that, a client without the cookie is still refused at 127.0.0.1:0' ($info -notmatch 'Width: \d+')
+    $env:XAUTHORITY = $cookiePath
 
     # A server it did not start is left alone, and none is added beside it.
     Stop-Service XNTsrvSession
