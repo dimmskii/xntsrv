@@ -1,0 +1,133 @@
+name: release
+
+# Drafts a GitHub release when a version tag is pushed:
+#
+#   git tag v0.1.6 && git push origin v0.1.6
+#
+# Everything is built again from the tagged commit, in this run: the X server
+# (server workflow), PulseAudio (audio workflow), the Windows programs, the
+# bridge and the installer (windows workflow, which runs the system test on
+# the installer).  Nothing comes from earlier runs, so the release cannot
+# carry a server or sound package built from another commit.
+#
+# The tag must match XNTSRV_VERSION in xntsrv/common/xntsrv-common.h, and
+# CHANGELOG.md must have a section for that version ("## 0.1.6 ..."): its text
+# becomes the release notes.  The release is left as a draft, with the
+# installer, the static bridge, SHA256SUMS and a build attestation; check it
+# and publish it by hand.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            xntsrv/common
+            CHANGELOG.md
+          sparse-checkout-cone-mode: false
+
+      - name: The tag matches the version
+        id: version
+        run: |
+          version=$(sed -n 's/^#define XNTSRV_VERSION L"\(.*\)"$/\1/p' xntsrv/common/xntsrv-common.h)
+          tag=${GITHUB_REF_NAME}
+          echo "tag $tag, XNTSRV_VERSION $version"
+          if [ "$tag" != "v$version" ]; then
+            echo "::error::the tag $tag does not match XNTSRV_VERSION $version (expected v$version)"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Release notes from CHANGELOG.md
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          # The section from "## <version>" up to the next "## ".
+          awk -v v="$VERSION" '
+            /^## / { inside = ($2 == v) ; if (inside) { found = 1; next } }
+            inside { print }
+            END { exit found ? 0 : 1 }
+          ' CHANGELOG.md > release-notes.md || { echo "::error::CHANGELOG.md has no section for $VERSION"; exit 1; }
+          if ! grep -q '[^[:space:]]' release-notes.md; then
+            echo "::error::CHANGELOG.md's section for $VERSION is empty"
+            exit 1
+          fi
+          cat release-notes.md
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-notes
+          path: release-notes.md
+
+  server:
+    needs: check
+    uses: ./.github/workflows/server.yml
+
+  audio:
+    needs: check
+    uses: ./.github/workflows/audio.yml
+
+  windows:
+    needs: [server, audio]
+    uses: ./.github/workflows/windows.yml
+    permissions:
+      contents: read
+      actions: read
+    with:
+      release: true
+
+  publish:
+    needs: [check, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write     # to create the release
+      id-token: write     # for the build attestation
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: xntsrv-setup
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bridge
+          path: bridge
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-notes
+          path: notes
+
+      - name: Files and checksums
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          test -f "dist/xntsrv-$VERSION-setup.exe"
+          install -m 0755 bridge/xntsrv-bridge dist/xntsrv-bridge-x86_64
+          (cd dist && sha256sum "xntsrv-$VERSION-setup.exe" xntsrv-bridge-x86_64 > SHA256SUMS)
+          cat dist/SHA256SUMS
+
+      # Proof that these files were built by this repository's workflow from
+      # the tagged commit (gh attestation verify FILE --repo OWNER/REPO).
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/xntsrv-${{ needs.check.outputs.version }}-setup.exe
+            dist/xntsrv-bridge-x86_64
+
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag
+          --title "XNTsrv $VERSION" --notes-file notes/release-notes.md
+          "dist/xntsrv-$VERSION-setup.exe" dist/xntsrv-bridge-x86_64 dist/SHA256SUMS

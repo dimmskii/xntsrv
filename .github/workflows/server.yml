@@ -8,6 +8,8 @@ name: server
 # is, so that it carries the pull request's server.
 on:
   workflow_dispatch:
+  # The release workflow builds the server for the tagged commit.
+  workflow_call:
   push:
     branches: [master]
     paths:

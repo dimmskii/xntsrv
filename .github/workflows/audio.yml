@@ -11,6 +11,8 @@ name: audio
 # expiring.
 on:
   workflow_dispatch:
+  # The release workflow builds PulseAudio for the tagged commit.
+  workflow_call:
   schedule:
     - cron: '17 4 3 * *'
   push:
