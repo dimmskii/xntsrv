@@ -400,6 +400,24 @@ static bool EnsureAuthFile(const wstring &path)
     return WriteNewFile(path, entry);
 }
 
+/* Make sure the user's key for the encrypted routes exists and has the right
+ * length.  A file of another length cannot be a key and would only make every
+ * encrypted connection fail, so it is replaced; a good one is kept, since
+ * guests may hold a copy of it. */
+static bool EnsureUserKey(const wstring &path)
+{
+    WIN32_FILE_ATTRIBUTE_DATA info;
+    if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &info)) {
+        if (info.nFileSizeHigh == 0 && info.nFileSizeLow == xnt::kUserKeyLen &&
+            !(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+            return true;
+        if (!DeleteFileW(path.c_str()))
+            return false;
+    }
+    std::string key;
+    return RandomBytes(xnt::kUserKeyLen, &key) && WriteNewFile(path, key);
+}
+
 /* ---- audio ------------------------------------------------------------- */
 
 /* The audio server is PulseAudio, installed as an optional component in
@@ -663,6 +681,15 @@ static int Run(int argc, wchar_t **argv)
             Err(L"cannot create " + authFile);
             return 1;
         }
+    }
+
+    /* Not needed by the server itself, so a failure is reported and the
+     * server still starts: only the encrypted routes are left without it. */
+    if (!o.dryRun) {
+        wstring dir = UserDataDir();
+        wstring keyFile = dir.empty() ? dir : dir + L"\\" + xnt::kUserKeyFile;
+        if (keyFile.empty() || !EnsureUserKey(keyFile))
+            Err(L"cannot create the key for the encrypted routes" + (keyFile.empty() ? wstring() : L" (" + keyFile + L")"));
     }
 
     wstring server = ResolveServer(o);

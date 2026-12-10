@@ -102,6 +102,9 @@ Check 'display scale published (Xft.dpi)' ($resources -match 'Xft\.dpi:\s+\d+')
 Check 'pointer size published (Xcursor.size)' ($resources -match 'Xcursor\.size:\s+\d+')
 Check 'terminal colours published' ($resources -match '\*color1:\s+#[0-9a-f]{6}' -and $resources -match 'XTerm\*background:\s+#[0-9a-f]{6}')
 Check 'pointer scheme published (Xcursor.theme)' ($resources -match 'Xcursor\.theme:\s+XNTsrv')
+# The user's key for the encrypted routes, made with the server: 32 bytes.
+$userKey = Get-Item (Join-Path $env:LOCALAPPDATA 'XNTsrv\user-key') -ErrorAction SilentlyContinue
+Check 'the user key for the encrypted routes exists (32 bytes)' ($userKey -and $userKey.Length -eq 32)
 $themeDir = Join-Path $env:LOCALAPPDATA 'XNTsrv\share\icons\XNTsrv'
 Check 'pointer scheme converted into the user data folder' ((Test-Path "$themeDir\index.theme") -and (Get-ChildItem "$themeDir\cursors" -ErrorAction SilentlyContinue).Count -ge 40)
 $gtkDir = Join-Path $env:LOCALAPPDATA 'XNTsrv\share\themes\XNTsrv'

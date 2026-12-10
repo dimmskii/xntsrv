@@ -102,6 +102,13 @@ inline std::wstring HvSocketKey(unsigned vsockPort)
  * and removed for users who are not logged in. */
 const wchar_t kUserDataDir[] = L"XNTsrv";
 
+/* Each user's key for the encrypted routes, in the folder above: random bytes
+ * that the bridge and the XNTsrv services both hold, mixed into every
+ * connection's own keys, and naming the user whose display a guest reaches.
+ * Made by the launcher; guests other than WSL get a copy (TODO item 16). */
+const wchar_t kUserKeyFile[] = L"user-key";
+const size_t kUserKeyLen = 32;
+
 inline std::wstring Hex(DWORD value)
 {
     wchar_t buf[16];
