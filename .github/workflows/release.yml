@@ -86,10 +86,18 @@ jobs:
   server:
     needs: check
     uses: ./.github/workflows/server.yml
+    # Its follow-up job for pull requests asks for this, and is skipped here.
+    permissions:
+      contents: read
+      actions: write
 
   audio:
     needs: check
     uses: ./.github/workflows/audio.yml
+    # Its follow-up job for pull requests asks for this, and is skipped here.
+    permissions:
+      contents: read
+      actions: write
 
   windows:
     needs: [server, audio]

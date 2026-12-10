@@ -62,7 +62,8 @@ jobs:
   # PulseAudio, since this one was not ready; build it again with this one.
   installer:
     needs: build
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    # Not when the release workflow calls this one (it sees the caller's event).
+    if: github.workflow == 'audio' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     permissions:
       actions: write
