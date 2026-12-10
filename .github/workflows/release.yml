@@ -16,13 +16,16 @@ name: release
 # installer, the static bridge, SHA256SUMS and a build attestation; check it
 # and publish it by hand.
 #
-# Started by hand from the Actions tab instead (on any branch), it is a dry
-# run: everything is built and tested the same way, but no release is made;
-# the files it would publish are kept as the run's "release-files" artifact.
+# Started by hand from the Actions tab instead (on any branch), or by a pull
+# request that changes this file, it is a dry run: everything is built and
+# tested the same way, but no release is made; the files it would publish are
+# kept as the run's "release-files" artifact.
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
+  pull_request:
+    paths: ['.github/workflows/release.yml']
 
 permissions:
   contents: read
