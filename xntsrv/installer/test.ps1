@@ -8,7 +8,8 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $dir = Join-Path $env:ProgramFiles 'XNTsrv'
-$shortcutPath = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\XNTsrv.lnk'
+$startMenu = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\XNTsrv'
+$shortcutPath = Join-Path $startMenu 'XNTsrv (Headless Start).lnk'
 $uninstKey = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\XNTsrv'
 $script:failures = 0
 
@@ -23,10 +24,16 @@ function ServiceState { (Get-Service XNTsrvWSL -ErrorAction SilentlyContinue).St
 $compKey = 'HKLM:\SOFTWARE\XNTsrv\Components'
 function Component([string] $name) { (Get-ItemProperty $compKey -ErrorAction SilentlyContinue).$name }
 
-function CheckInstalled([string] $pass) {
-    Check "$pass`: service running" ((ServiceState) -eq 'Running')
-    Check "$pass`: Session service running" ((Get-Service XNTsrvSession -ErrorAction SilentlyContinue).Status -eq 'Running')
-    Check "$pass`: TCP service installed but stopped" ((Get-Service XNTsrvTCP -ErrorAction SilentlyContinue).Status -eq 'Stopped')
+function CheckInstalled([string] $pass, [bool] $services = $true) {
+    if ($services) {
+        Check "$pass`: service running" ((ServiceState) -eq 'Running')
+        Check "$pass`: Session service running" ((Get-Service XNTsrvSession -ErrorAction SilentlyContinue).Status -eq 'Running')
+        $tcp = Get-Service XNTsrvTCP -ErrorAction SilentlyContinue
+        Check "$pass`: TCP service installed, disabled and stopped" ($tcp.Status -eq 'Stopped' -and $tcp.StartType -eq 'Disabled')
+    } else {
+        Check "$pass`: no services" ($null -eq (Get-Service XNTsrvWSL, XNTsrvTCP, XNTsrvSession -ErrorAction SilentlyContinue))
+    }
+    Check "$pass`: Start menu group with the Headless Start shortcut" (Test-Path $shortcutPath)
     foreach ($f in 'xntsrv.exe', 'xntsrvw.exe', 'xntsrv-server.exe', 'xntsrv-service.exe', 'xntsrv-register.exe',
                    'xntsrv-unregister.exe', 'xntsrv-reset.exe', 'xntsrv-appearance.exe', 'xkbcomp.exe', 'vcruntime140.dll',
                    'theme\gtk-3.0\gtk.css', 'theme\gtk-2.0\gtkrc', 'theme\index.theme', 'NOTICE.txt', 'uninstall.exe', 'xkbdata', 'fonts', 'locale') {
@@ -40,29 +47,47 @@ function CheckInstalled([string] $pass) {
     Check "$pass`: install location registered" ((Get-ItemProperty 'HKLM:\SOFTWARE\XNTsrv').InstallDir -eq $dir)
 }
 
+# The machine PATH, as Windows keeps it.
+function OnPath { ([Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';' | ForEach-Object { $_.TrimEnd('\') }) -contains $dir }
+
 # Which optional components are there, on disk and as remembered for the next upgrade.
-function CheckComponents([string] $pass, [bool] $audio, [bool] $guest, [bool] $shortcut) {
-    Check "$pass`: audio component $(if ($audio) { 'installed' } else { 'absent' })" ((Test-Path "$dir\audio\bin\pulseaudio.exe") -eq $audio)
+function CheckComponents([string] $pass, [bool] $services, [bool] $guest, [bool] $audio, [bool] $path) {
     Check "$pass`: guest files $(if ($guest) { 'installed' } else { 'absent' })" ((Test-Path "$dir\guest\xntsrv-bridge") -eq $guest)
-    Check "$pass`: Start menu shortcut $(if ($shortcut) { 'present' } else { 'absent' })" ((Test-Path $shortcutPath) -eq $shortcut)
-    Check "$pass`: choices remembered" ((Component 'Audio') -eq [int]$audio -and (Component 'Guest') -eq [int]$guest -and
-        (Component 'Shortcut') -eq [int]$shortcut)
+    Check "$pass`: audio component $(if ($audio) { 'installed' } else { 'absent' })" ((Test-Path "$dir\audio\bin\pulseaudio.exe") -eq $audio)
+    Check "$pass`: install folder $(if ($path) { 'on' } else { 'not on' }) PATH" ((OnPath) -eq $path)
+    Check "$pass`: choices remembered" ((Component 'Services') -eq [int]$services -and (Component 'Guest') -eq [int]$guest -and
+        (Component 'Audio') -eq [int]$audio -and (Component 'Path') -eq [int]$path)
 }
 
 Check 'install exits 0' ((Run $Setup @('/S')) -eq 0)
 CheckInstalled 'install'
-CheckComponents 'install' $true $true $true
+CheckComponents 'install' $true $true $true $false
 
-Check 'install without audio and shortcut exits 0' ((Run $Setup @('/S', '/NOAUDIO', '/NOSHORTCUT')) -eq 0)
-CheckInstalled 'minimal'
-CheckComponents 'minimal' $false $true $false
+# The X server alone: no services, no audio; and on PATH.
+Check 'install without services and audio, on PATH, exits 0' ((Run $Setup @('/S', '/NOSERVICES', '/NOAUDIO', '/PATH')) -eq 0)
+CheckInstalled 'minimal' $false
+CheckComponents 'minimal' $false $true $false $true
 
 Check 'upgrade keeping the choices exits 0' ((Run $Setup @('/S')) -eq 0)
-CheckComponents 'upgrade' $false $true $false
+CheckComponents 'upgrade' $false $true $false $true
 
-Check 'upgrade adding them back exits 0' ((Run $Setup @('/S', '/AUDIO', '/SHORTCUT')) -eq 0)
+# Back to everything: the services come back enabled (there were none).
+Check 'upgrade adding them back exits 0' ((Run $Setup @('/S', '/SERVICES', '/AUDIO', '/NOPATH')) -eq 0)
 CheckInstalled 'full again'
-CheckComponents 'full again' $true $true $true
+CheckComponents 'full again' $true $true $true $false
+
+# An upgrade keeps the services' settings, their start types and the display table.
+$tcpKey = 'HKLM:\SOFTWARE\XNTsrv\TCP'
+if (-not (Test-Path $tcpKey)) { New-Item $tcpKey -Force | Out-Null }
+New-ItemProperty $tcpKey -Name Encryption -Value 1 -PropertyType DWord -Force | Out-Null
+Set-Service XNTsrvTCP -StartupType Manual
+Check 'upgrade over settings exits 0' ((Run $Setup @('/S')) -eq 0)
+Check 'upgrade: a route setting is kept (TCP\Encryption)' ((Get-ItemProperty $tcpKey -ErrorAction SilentlyContinue).Encryption -eq 1)
+Check 'upgrade: a service start type is kept (TCP, manual)' ((Get-Service XNTsrvTCP).StartType -eq 'Manual')
+Check 'upgrade: the services are running again' ((ServiceState) -eq 'Running' -and (Get-Service XNTsrvSession).Status -eq 'Running')
+Remove-ItemProperty $tcpKey -Name Encryption
+& "$dir\xntsrv-register.exe" --disable=tcp | Out-Null
+Check 'xntsrv-register --disable=tcp disables it again' ((Get-Service XNTsrvTCP).StartType -eq 'Disabled')
 
 $lines = @(& "$dir\xntsrv.exe" --dry-run --no-auth)
 Check "launcher finds its server: $($lines[0])" ($lines[0] -like "`"$dir\xntsrv-server.exe`" :0 *")
@@ -162,7 +187,8 @@ $displays = 'HKLM:\SOFTWARE\XNTsrv\Displays'
 $fake = 'S-1-5-21-0-0-0-4242'
 if (-not (Test-Path $displays)) { New-Item $displays -Force | Out-Null }
 New-ItemProperty $displays -Name $fake -Value 5 -PropertyType DWord -Force | Out-Null
-Start-Service XNTsrvTCP
+& "$dir\xntsrv-register.exe" --enable=tcp | Out-Null
+Check 'xntsrv-register --enable=tcp starts the TCP service' (WaitFor { (Get-Service XNTsrvTCP).Status -eq 'Running' } 15)
 $tcpPid = (Get-CimInstance Win32_Service -Filter "Name='XNTsrvTCP'").ProcessId
 function TcpListening([int] $port) { $null -ne (Get-NetTCPConnection -State Listen -LocalPort $port -OwningProcess $tcpPid -ErrorAction SilentlyContinue) }
 Check 'the TCP service listens for display :0 (6000)' (WaitFor { TcpListening 6000 } 15)
@@ -210,7 +236,7 @@ if ($ip) {
 } else {
     Write-Output 'skipped the TCP relay check: no network address'
 }
-Stop-Service XNTsrvTCP
+& "$dir\xntsrv-register.exe" --disable=tcp | Out-Null
 Remove-ItemProperty $displays -Name $fake
 # The log is XNTsrv.0.log from a build of this repository, VCXSrv.0.log from the upstream release.
 foreach ($log in 'XNTsrv.0.log', 'VCXSrv.0.log') {
@@ -292,7 +318,7 @@ Check 'the uninstaller closed the running server' ($null -eq (Get-Process xntsrv
 Check 'the appearance helper ended with it' ($null -eq (Get-Process xntsrv-appearance -ErrorAction SilentlyContinue))
 Check 'the audio server ended with it' ($null -eq (Get-Process pulseaudio -ErrorAction SilentlyContinue))
 Check 'program files removed' (-not (Test-Path "$dir\xntsrv-server.exe"))
-Check 'shortcut removed' (-not (Test-Path $shortcutPath))
+Check 'Start menu group removed' (-not (Test-Path $startMenu))
 Check 'Apps entry removed' (-not (Test-Path $uninstKey))
 Check 'firewall rule removed' ($null -eq (Get-NetFirewallRule -DisplayName 'XNTsrv server (block inbound)' -ErrorAction SilentlyContinue))
 Check 'registration removed' (-not (Test-Path 'HKLM:\SOFTWARE\XNTsrv'))

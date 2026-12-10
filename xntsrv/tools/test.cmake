@@ -52,15 +52,21 @@ expect(1 "" ${FW})
 execute_process(COMMAND sc create XNTsrv binPath= "${BIN}/xntsrv-service.exe" OUTPUT_QUIET ERROR_QUIET)
 
 # Register.
-expect(0 "Service XNTsrv WSL: +installed and running" ${BIN}/xntsrv-register.exe)
+# Register: services it installs stay disabled unless enabled.
+expect(0 "Service XNTsrv WSL: +installed and running" ${BIN}/xntsrv-register.exe --enable=session,wsl)
 expect(0 "RUNNING" sc query XNTsrvWSL)
 expect(0 "xntsrv-service.exe\" wsl" sc qc XNTsrvWSL)
 expect(0 "AUTO_START" sc qc XNTsrvWSL)
-# The other routes are installed but stay off until someone starts them.
 expect(0 "RUNNING" sc query XNTsrvSession)
 expect(0 "AUTO_START" sc qc XNTsrvSession)
+# TCP was not named: installed, disabled.
 expect(0 "STOPPED" sc query XNTsrvTCP)
-expect(0 "DEMAND_START" sc qc XNTsrvTCP)
+expect(0 "DISABLED" sc qc XNTsrvTCP)
+# Bad arguments change nothing.
+expect(2 "no service called 'bogus'" ${BIN}/xntsrv-register.exe --enable=bogus)
+expect(2 "both enabled and disabled" ${BIN}/xntsrv-register.exe --enable=tcp --disable=tcp)
+expect(2 "not a setting" ${BIN}/xntsrv-register.exe --set=tcp.encryption=3)
+expect(2 "not a setting" ${BIN}/xntsrv-register.exe --set=vmware.audio=1)
 expect(1060 "" sc query XNTsrv)
 # Switched off while the VMware route is broken (TODO item 10).
 expect(1060 "" sc query XNTsrvVMware)
@@ -82,11 +88,13 @@ expect(0 "LocalSubnet.*(6000-6063,4713-4776|4713-4776,6000-6063).*Allow" ${FW_TC
 # The TCP route: off, on, limited to an address this machine does not have,
 # unlimited again, off.
 expect(0 "^direct" ${TCP} direct)
-expect(0 "" sc start XNTsrvTCP)
+expect(0 "Service XNTsrv TCP: +installed and running" ${BIN}/xntsrv-register.exe --enable=tcp)
+expect(0 "AUTO_START" sc qc XNTsrvTCP)
 # Encryption is enforced unless the route says otherwise: an unencrypted
 # connection is refused.  The checks below are unencrypted, so allow them.
 expect(0 "^refused" ${TCP} refused)
-expect(0 "" reg add "${TCP_KEY}" /v Encryption /t REG_DWORD /d 1 /f)
+expect(0 "TCP, Encryption = 1" ${BIN}/xntsrv-register.exe --set=tcp.encryption=1)
+expect(0 "Encryption +REG_DWORD +0x1" reg query "${TCP_KEY}" /v Encryption)
 expect(0 "^relayed" ${TCP} relayed)
 expect(0 "" reg add "${TCP_KEY}" /v Listen /t REG_MULTI_SZ /d 203.0.113.9 /f)
 expect(0 "^direct" ${TCP} direct)
@@ -103,22 +111,37 @@ expect(0 "" reg add "${TCP_KEY}" /v Encryption /t REG_DWORD /d 0 /f)
 expect(0 "^relayed" ${TCP} relayed)
 expect(0 "" reg delete "${TCP_KEY}" /v Encryption /f)
 expect(0 "^refused" ${TCP} refused)
-expect(0 "" sc stop XNTsrvTCP)
+expect(0 "Service XNTsrv TCP: +installed, disabled" ${BIN}/xntsrv-register.exe --disable=tcp)
+expect(0 "STOPPED" sc query XNTsrvTCP)
 execute_process(COMMAND ${CMAKE_COMMAND} -E sleep 2)
 expect(0 "^direct" ${TCP} direct)
-expect(0 "Service XNTsrv WSL: +installed and running.*Service XNTsrv TCP: +installed, not started" ${BIN}/xntsrv-register.exe)   # repeatable
+expect(0 "Service XNTsrv WSL: +installed and running.*Service XNTsrv TCP: +installed, disabled" ${BIN}/xntsrv-register.exe)   # repeatable
 
 # A service the administrator disabled stays disabled across a re-register.
 execute_process(COMMAND sc stop XNTsrvWSL OUTPUT_QUIET ERROR_QUIET)
 execute_process(COMMAND ${CMAKE_COMMAND} -E sleep 3)
 execute_process(COMMAND sc config XNTsrvWSL start= disabled OUTPUT_QUIET ERROR_QUIET)
-expect(0 "Service XNTsrv WSL: +installed, left disabled" ${BIN}/xntsrv-register.exe)
+expect(0 "Service XNTsrv WSL: +installed, disabled" ${BIN}/xntsrv-register.exe)
 execute_process(COMMAND sc config XNTsrvWSL start= auto OUTPUT_QUIET ERROR_QUIET)
+expect(0 "Service XNTsrv WSL: +installed and running" ${BIN}/xntsrv-register.exe)
+
+# An upgrade stops the services and servers, and keeps the rest.
+expect(0 "XNTsrv WSL: +stopped.*Stopped for an upgrade" ${BIN}/xntsrv-unregister.exe --keep-settings)
+expect(0 "STOPPED" sc query XNTsrvWSL)
+expect(0 "AUTO_START" sc qc XNTsrvWSL)
+expect(0 "ElementName +REG_SZ +XNTsrv X" reg query "${HV}")
+expect(0 "Service XNTsrv WSL: +installed and running" ${BIN}/xntsrv-register.exe)
+
+# PATH: added and removed in full, by register, and removed by unregister.
+expect(0 "PATH: +includes" ${BIN}/xntsrv-register.exe --path)
+expect(0 "PATH: +includes .*already" ${BIN}/xntsrv-register.exe --path)
+expect(0 "PATH: +does not include" ${BIN}/xntsrv-register.exe --no-path)
+expect(0 "PATH: +includes" ${BIN}/xntsrv-register.exe --path)
 
 # Unregister keeps user settings.
 file(MAKE_DIRECTORY "$ENV{LOCALAPPDATA}/XNTsrv/sub")
 file(WRITE "$ENV{LOCALAPPDATA}/XNTsrv/sub/keep.txt" "x")
-expect(0 "Service XNTsrv WSL: +removed.*Service XNTsrv Session: +removed.*Running servers: +[0-9]+ closed.*Firewall: +rules removed" ${BIN}/xntsrv-unregister.exe)
+expect(0 "Service XNTsrv WSL: +removed.*Service XNTsrv Session: +removed.*Running servers: +[0-9]+ closed.*Firewall: +rules removed.*PATH: +install folder removed" ${BIN}/xntsrv-unregister.exe)
 expect(1060 "" sc query XNTsrvWSL)
 expect(1060 "" sc query XNTsrvTCP)
 expect(1 "" ${FW})
@@ -132,8 +155,13 @@ if(NOT EXISTS "$ENV{LOCALAPPDATA}/XNTsrv/sub/keep.txt")
 endif()
 expect(0 "Service XNTsrv WSL: +not installed" ${BIN}/xntsrv-unregister.exe)
 
+# Register without services removes them.
+expect(0 "installed and running" ${BIN}/xntsrv-register.exe --enable=session,wsl)
+expect(0 "Service XNTsrv WSL: +removed" ${BIN}/xntsrv-register.exe --no-services)
+expect(1060 "" sc query XNTsrvWSL)
+
 # Reset asks first, and removes everything when told yes.
-expect(0 "installed and running" ${BIN}/xntsrv-register.exe)
+expect(0 "installed and running" ${BIN}/xntsrv-register.exe --enable=session,wsl)
 expect_input("n" 1 "Continue\\? \\[y/N\\] Aborted" ${BIN}/xntsrv-reset.exe)
 expect_input("" 1 "Aborted" ${BIN}/xntsrv-reset.exe)
 expect(0 "RUNNING" sc query XNTsrvWSL)

@@ -8,13 +8,17 @@ You need Windows 10 or 11 (64-bit) with WSL 2. Linux machines other than WSL (VM
 
 2. **Run it.** It is not code-signed yet, so SmartScreen warns: choose "More info", then "Run anyway". It installs to `C:\Program Files\XNTsrv`.
 
-   On the components page you can leave out **Audio**, the **Files for Linux guests** (the bridge, which the Linux install script otherwise builds from source) and the **Start menu shortcut**. For a silent install, `/S` takes `/NOAUDIO`, `/NOGUEST` and `/NOSHORTCUT`; an upgrade keeps the previous choices unless told otherwise (`/AUDIO`, `/GUEST`, `/SHORTCUT`).
+   The components:
 
-   What it sets up:
-   - the **XNTsrv Session** service, which starts your X server when you log in (and right after installing);
-   - the **XNTsrv WSL** service, which carries your WSL distributions' connections, encrypted, over the Hyper-V socket;
-   - the **XNTsrv TCP** service, for Linux machines on the local network, installed but not started;
-   - a firewall rule that keeps the X server itself off the network, and one that lets the TCP service answer the local subnet.
+   | Component | |
+   |---|---|
+   | **Core X server** | Always installed: the X server, its tools, and the **XNTsrv** Start menu group, with **XNTsrv (Headless Start)** to start the server by hand. A firewall rule keeps the X server itself off the network. |
+   | **Bridge services** → **Services** | The **XNTsrv Session** service, which starts your X server when you log in; the **XNTsrv WSL** service, which carries your WSL distributions' connections, encrypted, over the Hyper-V socket; and the **XNTsrv TCP** service, for Linux machines on the local network (disabled until you enable it). |
+   | **Bridge services** → **Files for Linux guests** | The bridge, built with OpenSSL 3.5, which the Linux install script takes from here; without it, the script builds one from source. |
+   | **Audio** | The sound server (PulseAudio). |
+   | **Add to PATH** | Off unless ticked: puts the install folder on the system PATH, so `xntsrv` and the X tools (`xauth`, `xhost` and others) work from any prompt. They then come first on PATH, ahead of other programs of the same name (PuTTY's `plink`, say). |
+
+   A new install enables the Session and WSL services; an upgrade keeps your choices and the services' settings. For a silent install, `/S` takes `/NOSERVICES`, `/NOGUEST`, `/NOAUDIO` and `/PATH`, or the opposites (`/SERVICES`, `/GUEST`, `/AUDIO`, `/NOPATH`), and `/TCP` also enables the TCP service.
 
    When your server first starts, XNTsrv makes your **user key** (`%LOCALAPPDATA%\XNTsrv\user-key`) beside your X and sound cookies. It encrypts your connections and says they are yours; see [Encryption](../security/00-encryption.md).
 

@@ -29,15 +29,14 @@ struct ServiceInfo {
     const wchar_t *name;        /* service name, as used by sc.exe */
     const wchar_t *mode;        /* argument passed to xntsrv-service.exe */
     const wchar_t *displayName; /* shown in services.msc */
-    bool autoStart;             /* start with Windows; otherwise only when someone starts it */
     const wchar_t *description;
 };
 const ServiceInfo kServices[] = {
-    { L"XNTsrvWSL", L"wsl", L"XNTsrv WSL", true,
-      L"Carries connections from WSL to the XNTsrv X server over the Hyper-V socket. "
+    { L"XNTsrvWSL", L"wsl", L"XNTsrv WSL",
+      L"Carries connections from WSL to the XNTsrv X server over the Hyper-V socket, encrypted. "
       L"Stop it to cut WSL off from the X server." },
-    { L"XNTsrvTCP", L"tcp", L"XNTsrv TCP", false,
-      L"Carries connections from the network to the XNTsrv X server. Not started unless you start it. "
+    { L"XNTsrvTCP", L"tcp", L"XNTsrv TCP",
+      L"Carries connections from the network to the XNTsrv X server, encrypted. "
       L"Listens on every network address of this computer, or only on the addresses and adapter names "
       L"listed in HKLM\\SOFTWARE\\XNTsrv\\TCP, value Listen." },
     /* Taken out while the VMware (VMCI) route is broken: the guest's
@@ -45,11 +44,11 @@ const ServiceInfo kServices[] = {
      * -10") and it is unknown which VMware, driver or Windows versions are at
      * fault (TODO item 10).  VMware guests use XNTsrv TCP meanwhile.  The
      * code is kept, switched off, in xntsrv-service.cpp.
-    { L"XNTsrvVMware", L"vmware", L"XNTsrv VMware", false,
+    { L"XNTsrvVMware", L"vmware", L"XNTsrv VMware",
       L"Carries connections from VMware virtual machines on this computer to the XNTsrv X server over the "
       L"VMware (VMCI) socket. Not started unless you start it. Needs VMware Workstation or Player installed." },
      */
-    { L"XNTsrvSession", L"session", L"XNTsrv Session", true,
+    { L"XNTsrvSession", L"session", L"XNTsrv Session",
       L"Runs the XNTsrv X server for each user while they are logged in, and starts it again if it ends. "
       L"Stopping this service closes the servers it started, and the Linux programs shown on them." },
 };
