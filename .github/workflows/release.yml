@@ -15,9 +15,14 @@ name: release
 # becomes the release notes.  The release is left as a draft, with the
 # installer, the static bridge, SHA256SUMS and a build attestation; check it
 # and publish it by hand.
+#
+# Started by hand from the Actions tab instead (on any branch), it is a dry
+# run: everything is built and tested the same way, but no release is made;
+# the files it would publish are kept as the run's "release-files" artifact.
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -41,7 +46,7 @@ jobs:
           version=$(sed -n 's/^#define XNTSRV_VERSION L"\(.*\)"$/\1/p' xntsrv/common/xntsrv-common.h)
           tag=${GITHUB_REF_NAME}
           echo "tag $tag, XNTSRV_VERSION $version"
-          if [ "$tag" != "v$version" ]; then
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$tag" != "v$version" ]; then
             echo "::error::the tag $tag does not match XNTSRV_VERSION $version (expected v$version)"
             exit 1
           fi
@@ -56,7 +61,14 @@ jobs:
             /^## / { inside = ($2 == v) ; if (inside) { found = 1; next } }
             inside { print }
             END { exit found ? 0 : 1 }
-          ' CHANGELOG.md > release-notes.md || { echo "::error::CHANGELOG.md has no section for $VERSION"; exit 1; }
+          ' CHANGELOG.md > release-notes.md || {
+            if [ "$GITHUB_REF_TYPE" != tag ]; then
+              echo "::warning::CHANGELOG.md has no section for $VERSION (a dry run goes on)"
+              echo "(no notes for $VERSION yet)" > release-notes.md
+            else
+              echo "::error::CHANGELOG.md has no section for $VERSION"; exit 1
+            fi
+          }
           if ! grep -q '[^[:space:]]' release-notes.md; then
             echo "::error::CHANGELOG.md's section for $VERSION is empty"
             exit 1
@@ -123,7 +135,16 @@ jobs:
             dist/xntsrv-${{ needs.check.outputs.version }}-setup.exe
             dist/xntsrv-bridge-x86_64
 
+      - if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: |
+            dist
+            notes
+
       - name: Draft the release
+        if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.check.outputs.version }}
