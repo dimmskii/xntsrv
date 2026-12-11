@@ -161,25 +161,32 @@ Remove-Item Env:PULSE_COOKIE
 $plog = Join-Path $env:LOCALAPPDATA 'XNTsrv\audio\pulseaudio.log'
 if (Test-Path $plog) { Write-Output '--- pulseaudio.log'; Get-Content $plog -Tail 15 }
 
+# Why a client without the cookie got in: the cookie file and the servers,
+# what the client saw, the server's own list of hosts it admits without a
+# cookie (asked with the cookie), X0.hosts beside it, and what the server made
+# of its cookie file each time it loaded it (a line our build adds to its log).
+function CookieDiagnostics([string] $info) {
+    $real = Join-Path $env:LOCALAPPDATA 'XNTsrv\Xauthority'
+    $cookie = Get-Item $real -ErrorAction SilentlyContinue
+    Write-Output "  cookie file: $(if ($cookie) { "$($cookie.Length) bytes, written $($cookie.LastWriteTime.ToString('HH:mm:ss.fff'))" } else { 'missing' }); servers: $(@(Get-Process xntsrv-server -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Id) started $($_.StartTime.ToString('HH:mm:ss.fff'))" }) -join ', ')"
+    Write-Output "  client got: $(($info -split "`r?`n" | Select-Object -First 3) -join ' / ')"
+    $hosts = & { $env:XAUTHORITY = $real; $env:DISPLAY = '127.0.0.1:0'; & "$dir\xhost.exe" 2>&1 } | Out-String
+    Write-Output "  xhost: $(($hosts.Trim() -split "`r?`n") -join ' / ')"
+    Write-Output "  X0.hosts beside the server: $(if (Test-Path "$dir\X0.hosts") { (Get-Content "$dir\X0.hosts") -join ', ' } else { 'none' })"
+    $log = Join-Path $env:TEMP 'XNTsrv.0.log'
+    if (Test-Path $log) {
+        Select-String -Path $log -Pattern 'Authorization file|authorization file' | ForEach-Object { "  server log: $($_.Line)" }
+        Write-Output '  server log, last lines:'; Get-Content $log -Tail 12 | ForEach-Object { "    $_" }
+    }
+}
+
 # Without the cookie nobody gets in, whichever name this computer is reached by.
 $env:XAUTHORITY = Join-Path $env:TEMP 'no-such-cookie'
 foreach ($address in '127.0.0.1:0', 'localhost:0', '[::1]:0') {
     $info = & "$dir\xwininfo.exe" -root -display $address 2>&1 | Out-String
     $refused = $info -notmatch 'Width: \d+'
     Check "a client without the cookie is refused at $address" $refused
-    if (-not $refused) {
-        $cookie = Get-Item (Join-Path $env:LOCALAPPDATA 'XNTsrv\Xauthority') -ErrorAction SilentlyContinue
-        Write-Output "  cookie file: $(if ($cookie) { "$($cookie.Length) bytes, written $($cookie.LastWriteTime.ToString('HH:mm:ss.fff'))" } else { 'missing' }); servers: $(@(Get-Process xntsrv-server -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Id) started $($_.StartTime.ToString('HH:mm:ss.fff'))" }) -join ', ')"
-        Write-Output "  client got: $(($info -split "`r?`n" | Select-Object -First 3) -join ' / ')"
-        # What let it in: the server's own list of hosts it admits without a
-        # cookie (asked with the cookie), X0.hosts beside it, and its log.
-        $real = Join-Path $env:LOCALAPPDATA 'XNTsrv\Xauthority'
-        $hosts = & { $env:XAUTHORITY = $real; $env:DISPLAY = '127.0.0.1:0'; & "$dir\xhost.exe" 2>&1 } | Out-String
-        Write-Output "  xhost: $(($hosts.Trim() -split "`r?`n") -join ' / ')"
-        Write-Output "  X0.hosts beside the server: $(if (Test-Path "$dir\X0.hosts") { (Get-Content "$dir\X0.hosts") -join ', ' } else { 'none' })"
-        $log = Join-Path $env:TEMP 'XNTsrv.0.log'
-        if (Test-Path $log) { Write-Output '  server log, last lines:'; Get-Content $log -Tail 12 | ForEach-Object { "    $_" } }
-    }
+    if (-not $refused) { CookieDiagnostics $info }
 }
 # What the server made of its cookie file each time it loaded it (a line our
 # build adds to its log), whether or not the checks above passed.
@@ -301,7 +308,9 @@ if ($byService) {
     # A cookie file with no cookie in it (a write cut short) would let local
     # clients in without one; the launcher replaces it.
     Stop-Service XNTsrvSession
-    $null = WaitFor { (ServerIds).Count -eq 0 } 15
+    if (-not (WaitFor { (ServerIds).Count -eq 0 } 15)) {
+        Write-Output "  note: a server still runs before the cookie file is emptied: $((ServerIds) -join ', ')"
+    }
     $cookiePath = Join-Path $env:LOCALAPPDATA 'XNTsrv\Xauthority'
     Set-Content -Path $cookiePath -Value $null -NoNewline
     Start-Service XNTsrvSession
@@ -310,8 +319,31 @@ if ($byService) {
     Check 'an empty cookie file is replaced by a real one' ((Get-Item $cookiePath).Length -ge 44)
     $env:XAUTHORITY = Join-Path $env:TEMP 'no-such-cookie'
     $info = & "$dir\xwininfo.exe" -root -display 127.0.0.1:0 2>&1 | Out-String
-    Check 'after that, a client without the cookie is still refused at 127.0.0.1:0' ($info -notmatch 'Width: \d+')
+    $refused = $info -notmatch 'Width: \d+'
+    Check 'after that, a client without the cookie is still refused at 127.0.0.1:0' $refused
+    if (-not $refused) { CookieDiagnostics $info }
     $env:XAUTHORITY = $cookiePath
+
+    # A cookie holding the bytes Windows' text mode mangles (0x1A ends the
+    # file, 0x0D 0x0A shrinks) is still read whole: once, read as no entry,
+    # it let local clients in without a cookie.
+    Stop-Service XNTsrvSession
+    $null = WaitFor { (ServerIds).Count -eq 0 } 15
+    $magic = [Text.Encoding]::ASCII.GetBytes('MIT-MAGIC-COOKIE-1')
+    $secret = [byte[]](0x1A, 0x0D, 0x0A, 0x1A, 0x41, 0x0D, 0x0A, 0x00, 0xFF, 0x1A, 0x10, 0x20, 0x0D, 0x0A, 0x1A, 0x7F)
+    [IO.File]::WriteAllBytes($cookiePath, [byte[]](0xFF, 0xFF, 0, 0, 0, 0, 0, 18) + $magic + [byte[]](0, 16) + $secret)
+    Start-Service XNTsrvSession
+    $null = WaitFor { (ServerIds).Count -eq 1 } 30
+    Start-Sleep -Seconds 5
+    $env:XAUTHORITY = Join-Path $env:TEMP 'no-such-cookie'
+    $info = & "$dir\xwininfo.exe" -root -display 127.0.0.1:0 2>&1 | Out-String
+    $refused = $info -notmatch 'Width: \d+'
+    Check 'a cookie with bytes 0x1A and 0x0D 0x0A in it: a client without it is refused at 127.0.0.1:0' $refused
+    if (-not $refused) { CookieDiagnostics $info }
+    $env:XAUTHORITY = $cookiePath
+    $info = & "$dir\xwininfo.exe" -root -display 127.0.0.1:0 2>&1 | Out-String
+    Check 'a cookie with bytes 0x1A and 0x0D 0x0A in it: a client with it is served' ($info -match 'Width: \d+')
+    Remove-Item $cookiePath
 
     # A server it did not start is left alone, and none is added beside it.
     Stop-Service XNTsrvSession

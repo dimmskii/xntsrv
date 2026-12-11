@@ -114,7 +114,11 @@ LoadAuthorization(void)
         return 0;
 
     errno = 0;
-    f = Fopen(authorization_file, "r");
+    /* XNTsrv: "rb", not "r". In text mode Windows ends the file at a byte
+     * 0x1A and shrinks 0x0D 0x0A to 0x0A, and the cookie is 16 random bytes:
+     * about one cookie in 16 read as no entry at all, which turns local
+     * access on, letting this computer's clients in without a cookie. */
+    f = Fopen(authorization_file, "rb");
     if (!f) {
         LogMessageVerb(X_ERROR, 0,
                        "Failed to open authorization file \"%s\": %s\n",
@@ -165,16 +169,23 @@ CheckAuthorization(unsigned int name_length,
     int i;
     struct stat buf;
     static time_t lastmod = 0;
+    static off_t lastsize = -1;
     static Bool loaded = FALSE;
 
     if (!authorization_file || stat(authorization_file, &buf)) {
         if (lastmod != 0) {
             lastmod = 0;
+            lastsize = -1;
             ShouldLoadAuth = TRUE;      /* stat lost, so force reload */
         }
     }
-    else if (buf.st_mtime > lastmod) {
+    /* XNTsrv: any change of time or size, not only a later time. Times are
+     * whole seconds, so a file replaced within the second it was last read
+     * (an empty cookie file read and then repaired, say) was never read
+     * again, and local access stayed on. */
+    else if (buf.st_mtime != lastmod || buf.st_size != lastsize) {
         lastmod = buf.st_mtime;
+        lastsize = buf.st_size;
         ShouldLoadAuth = TRUE;
     }
     if (ShouldLoadAuth) {
