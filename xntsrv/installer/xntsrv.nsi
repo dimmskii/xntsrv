@@ -15,7 +15,8 @@
 ; everything but PATH.  Where the services were not installed before, the
 ; Session and WSL services are enabled (and TCP too with /TCP).
 ;
-; Build:  makensis /DVERSION=x.y.z /DSTAGE=<staged folder> /DOUTFILE=<setup.exe> xntsrv.nsi
+; Build:  makensis /DVERSION=x.y.z /DBUILD=nnnn /DSTAGE=<staged folder> /DOUTFILE=<setup.exe> xntsrv.nsi
+; (BUILD: the four-digit build number, see xntsrv/common/xntsrv-build.h.in.)
 ;
 ; SPDX-License-Identifier: MIT
 
@@ -27,6 +28,9 @@ Unicode true
 
 !ifndef VERSION
   !error "pass /DVERSION=x.y.z"
+!endif
+!ifndef BUILD
+  !define BUILD "0000"
 !endif
 !ifndef STAGE
   !error "pass /DSTAGE=<staged folder>"
@@ -53,11 +57,11 @@ SetCompressor /SOLID lzma
 !define MUI_UNICON "${ICON}"
 !define MUI_ABORTWARNING
 
-VIProductVersion "${VERSION}.0"
+VIProductVersion "${VERSION}.${BUILD}"
 VIAddVersionKey "ProductName" "XNTsrv"
 VIAddVersionKey "FileDescription" "XNTsrv Setup"
-VIAddVersionKey "FileVersion" "${VERSION}"
-VIAddVersionKey "ProductVersion" "${VERSION}"
+VIAddVersionKey "FileVersion" "${VERSION}.${BUILD}"
+VIAddVersionKey "ProductVersion" "${VERSION}.${BUILD}"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"
 VIAddVersionKey "LegalCopyright" "${PUBLISHER}; includes VcXsrv, see NOTICE.txt"
 
@@ -238,7 +242,7 @@ Section "-Register"
   !insertmacro RememberComponent ${SecPath} "Path"
 
   WriteRegStr HKLM "${UNINSTKEY}" "DisplayName" "XNTsrv"
-  WriteRegStr HKLM "${UNINSTKEY}" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKLM "${UNINSTKEY}" "DisplayVersion" "${VERSION}.${BUILD}"
   WriteRegStr HKLM "${UNINSTKEY}" "Publisher" "${PUBLISHER}"
   WriteRegStr HKLM "${UNINSTKEY}" "URLInfoAbout" "https://github.com/dimmskii/xntsrv"
   WriteRegStr HKLM "${UNINSTKEY}" "DisplayIcon" "$INSTDIR\xntsrv-server.exe"

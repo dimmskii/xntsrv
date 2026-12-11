@@ -36,13 +36,29 @@ Branches: `master` is XNTsrv; `upstream` is an untouched mirror of VcXsrv `maste
 - `xntsrv/installer/test.ps1` installs, upgrades and uninstalls the installer and checks the result, encryption included (CI runs it).
 - `xntsrv/bridge/test.sh` tests the bridge, `tls` mode included; `test-install.sh` the install scripts (CI only: it installs a real service).
 
+## Versions and build numbers
+
+A version has four parts, `MAJOR.MINOR.PATCH.BUILD`: the first three from `XNTSRV_VERSION` in `xntsrv/common/xntsrv-common.h`, the fourth a four-digit build number (Windows keeps each part in 16 bits, so it cannot have five). `--version` shows it with the commit (`xntsrv 0.1.6.1141 (3ae99577c)`), and so do the programs' file properties and the installer.
+
+| Build | Meaning | Installer |
+|---|---|---|
+| `0000` | Built outside CI | — |
+| `1000`–`8999` | Development: 1000 + the commits in the built commit's history since XNTsrv's first (`7ed16c2ef`), so the same commit always gets the same number | `xntsrv-0.1.6.1141-setup.exe` |
+| `9100`–`9499` | Betas: `9100` beta 1 … `9400` beta 4; `9101` beta 1's first respin | `xntsrv-0.1.6-beta1-setup.exe` |
+| `9500`–`9799` | Release candidates: `9500` RC1 … `9700` RC3 | `xntsrv-0.1.6-rc1-setup.exe` |
+| `9800` | The release | `xntsrv-0.1.6-setup.exe` |
+| `9801`–`9899` | Respins of the release | `xntsrv-0.1.6.9801-setup.exe` |
+| `9900`–`9999` | Reserved | |
+
+Windows compares versions part by part, so development < beta < release candidate < release < respin. CMake takes the build number and commit as `-DXNTSRV_BUILD=` and `-DXNTSRV_COMMIT=`; CI counts the commits with GitHub's compare API, without cloning the whole history.
+
 ## Releasing
 
 1. Set the version in `xntsrv/common/xntsrv-common.h` (`XNTSRV_VERSION`).
-2. Add a section for it to `CHANGELOG.md` (`## <version>`); it becomes the release notes.
-3. Tag and push: `git tag v<version> && git push origin v<version>`.
+2. Add a section for it to `CHANGELOG.md` (`## <version>`); it becomes the release notes. A beta or release candidate may have one of its own (`## 0.1.6-rc1`).
+3. Tag and push: `git tag v0.1.6 && git push origin v0.1.6`. For a beta, `v0.1.6-beta1` (its respins `v0.1.6-beta1.1`, …); a release candidate, `v0.1.6-rc1`; a respin of the release, `v0.1.6+1`.
 
-The `release` workflow builds everything again from the tagged commit, runs the system test, and leaves a draft release with the installer, the static bridge, `SHA256SUMS` and a build attestation; check it and publish it. Started by hand, or by a pull request that changes it, the workflow is a dry run that keeps the files as an artifact instead.
+The `release` workflow builds everything again from the tagged commit, with the tag's build number, runs the system test, and leaves a draft release with the installer, the static bridge, `SHA256SUMS` and a build attestation (betas and release candidates marked as pre-releases); check it and publish it. Started by hand, or by a pull request that changes it, the workflow is a dry run that keeps the files as an artifact instead.
 
 <!-- Page footer: previous, contents, next, in the reading order of README.md. -->
 

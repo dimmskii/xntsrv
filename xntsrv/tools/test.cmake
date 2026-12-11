@@ -178,7 +178,7 @@ expect(0 "Service XNTsrv WSL: +not installed.*0 folder" ${BIN}/xntsrv-reset.exe 
 # Argument handling.
 foreach(tool register unregister reset)
   expect(0 "^Usage: xntsrv-${tool} " ${BIN}/xntsrv-${tool}.exe --help)
-  expect(0 "^xntsrv-${tool} [0-9.]+\n$" ${BIN}/xntsrv-${tool}.exe -V)
+  expect(0 "^xntsrv-${tool} [0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9][0-9][0-9][0-9] \\([0-9a-z]+\\)\n$" ${BIN}/xntsrv-${tool}.exe -V)
   expect(2 "unrecognized argument '--bogus'" ${BIN}/xntsrv-${tool}.exe --bogus)
 endforeach()
 

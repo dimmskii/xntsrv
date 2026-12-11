@@ -42,7 +42,7 @@ int wmain(int argc, wchar_t **argv)
             return 0;
         }
         if (arg == L"-V" || arg == L"--version") {
-            Out(L"xntsrv-unregister " XNTSRV_VERSION);
+            Out(L"xntsrv-unregister " XNTSRV_FULL_VERSION);
             return 0;
         }
         Err(L"unrecognized argument '" + arg + L"'");

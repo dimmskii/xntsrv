@@ -9,6 +9,14 @@ on:
       release:
         type: boolean
         default: false
+      # The release's build number (9100-9899) and installer file name, from
+      # its tag; otherwise this computes a development build number.
+      build:
+        type: string
+        default: ''
+      setup-name:
+        type: string
+        default: ''
   push:
     branches: [master]
     paths: ['xntsrv/**', 'openssl/**', '.github/workflows/windows.yml']
@@ -99,8 +107,39 @@ jobs:
           path: ${{ runner.temp }}/openssl-msvc
           key: ${{ steps.openssl.outputs.cache-primary-key }}
 
+      # The build number (see xntsrv/common/xntsrv-build.h.in): a release's
+      # from its tag, else 1000 + the commits since XNTsrv's first one
+      # (7ed16c2ef), counted by GitHub without cloning the whole history.
+      - name: Build number
+        id: build
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_BUILD: ${{ inputs.build }}
+          SETUP_NAME: ${{ inputs.setup-name }}
+        run: |
+          epoch=7ed16c2efd45b7db36022a098667ff750df79075
+          if [ -n "$RELEASE_BUILD" ]; then
+            number=$RELEASE_BUILD
+          else
+            ahead=$(gh api "repos/$GITHUB_REPOSITORY/compare/$epoch...$GITHUB_SHA" -q .ahead_by)
+            number=$((1000 + ahead))
+            if [ "$number" -gt 8999 ]; then echo "::error::development build numbers have run out (9000+ is for releases)"; exit 1; fi
+          fi
+          version=$(sed -n 's/^#define XNTSRV_VERSION L"\(.*\)"$/\1/p' xntsrv/common/xntsrv-common.h)
+          text=$(printf '%04d' "$number")
+          {
+            echo "number=$number"
+            echo "text=$text"
+            echo "commit=${GITHUB_SHA::9}"
+            echo "setup=${SETUP_NAME:-xntsrv-$version.$text-setup.exe}"
+          } >> "$GITHUB_OUTPUT"
+          echo "XNTsrv $version.$text (${GITHUB_SHA::9})"
+
       - name: Configure
-        run: cmake -S xntsrv -B build -A x64 "-DXNTSRV_OPENSSL=$env:RUNNER_TEMP\openssl-msvc"
+        run: >
+          cmake -S xntsrv -B build -A x64 "-DXNTSRV_OPENSSL=$env:RUNNER_TEMP\openssl-msvc"
+          -DXNTSRV_BUILD=${{ steps.build.outputs.number }} -DXNTSRV_COMMIT=${{ steps.build.outputs.commit }}
 
       - name: Build
         run: cmake --build build --config Release
@@ -218,7 +257,7 @@ jobs:
           }
           $version = (Select-String -Path xntsrv/common/xntsrv-common.h -Pattern 'XNTSRV_VERSION L"([^"]+)"').Matches[0].Groups[1].Value
           $root = (Get-Location).Path
-          & $makensis "/DVERSION=$version" "/DSTAGE=$root\build\stage" "/DOUTFILE=$root\build\xntsrv-$version-setup.exe" xntsrv\installer\xntsrv.nsi
+          & $makensis "/DVERSION=$version" "/DBUILD=${{ steps.build.outputs.text }}" "/DSTAGE=$root\build\stage" "/DOUTFILE=$root\build\${{ steps.build.outputs.setup }}" xntsrv\installer\xntsrv.nsi
           if ($LASTEXITCODE -ne 0) { throw "makensis failed with exit code $LASTEXITCODE" }
 
       - name: Test installer

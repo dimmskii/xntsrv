@@ -4,15 +4,24 @@ name: release
 #
 #   git tag v0.1.6 && git push origin v0.1.6
 #
+# The tag says the stage, and so the build number (the fourth part of the
+# version; see xntsrv/common/xntsrv-build.h.in) and the installer's name:
+#   v0.1.6-beta1    9100  xntsrv-0.1.6-beta1-setup.exe    (pre-release)
+#   v0.1.6-beta1.1  9101  xntsrv-0.1.6-beta1.1-setup.exe  (its first respin)
+#   v0.1.6-rc1      9500  xntsrv-0.1.6-rc1-setup.exe      (pre-release)
+#   v0.1.6          9800  xntsrv-0.1.6-setup.exe
+#   v0.1.6+1        9801  xntsrv-0.1.6.9801-setup.exe     (a respin of the release)
+# Betas go up to 4, release candidates to 3, respins to 99.
+#
 # Everything is built again from the tagged commit, in this run: the X server
 # (server workflow), PulseAudio (audio workflow), the Windows programs, the
 # bridge and the installer (windows workflow, which runs the system test on
 # the installer).  Nothing comes from earlier runs, so the release cannot
 # carry a server or sound package built from another commit.
 #
-# The tag must match XNTSRV_VERSION in xntsrv/common/xntsrv-common.h, and
-# CHANGELOG.md must have a section for that version ("## 0.1.6 ..."): its text
-# becomes the release notes.  The release is left as a draft, with the
+# The tag's version must match XNTSRV_VERSION in xntsrv/common/xntsrv-common.h,
+# and CHANGELOG.md must have a section for it: "## 0.1.6-rc1" for that tag,
+# else "## 0.1.6"; its text becomes the release notes.  The release is left as a draft, with the
 # installer, the static bridge, SHA256SUMS and a build attestation; check it
 # and publish it by hand.
 #
@@ -35,6 +44,10 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
+      build: ${{ steps.version.outputs.build }}
+      setup: ${{ steps.version.outputs.setup }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+      notes-section: ${{ steps.version.outputs.notes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,21 +56,51 @@ jobs:
             CHANGELOG.md
           sparse-checkout-cone-mode: false
 
-      - name: The tag matches the version
+      - name: The tag, the version and the build number
         id: version
         run: |
           version=$(sed -n 's/^#define XNTSRV_VERSION L"\(.*\)"$/\1/p' xntsrv/common/xntsrv-common.h)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "notes=$version" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF_TYPE" != tag ]; then
+            echo "a dry run: the windows workflow numbers it as a development build"
+            exit 0
+          fi
           tag=${GITHUB_REF_NAME}
-          echo "tag $tag, XNTSRV_VERSION $version"
-          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$tag" != "v$version" ]; then
-            echo "::error::the tag $tag does not match XNTSRV_VERSION $version (expected v$version)"
+          re='^v([0-9]+\.[0-9]+\.[0-9]+)(-(beta|rc)([1-9])(\.([1-9][0-9]?))?|\+([1-9][0-9]?))?$'
+          if ! [[ $tag =~ $re ]]; then
+            echo "::error::$tag is not a release tag (v0.1.6, v0.1.6-beta1, v0.1.6-beta1.1, v0.1.6-rc1, v0.1.6+1)"
             exit 1
           fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "${BASH_REMATCH[1]}" != "$version" ]; then
+            echo "::error::the tag $tag does not match XNTSRV_VERSION $version"
+            exit 1
+          fi
+          stage=${BASH_REMATCH[3]} n=${BASH_REMATCH[4]} respin=${BASH_REMATCH[6]:-0} plus=${BASH_REMATCH[7]}
+          name=${tag#v}
+          if [ "$stage" = beta ]; then
+            [ "$n" -le 4 ] || { echo "::error::betas go up to 4"; exit 1; }
+            build=$((9000 + n * 100 + respin)) setup="xntsrv-$name-setup.exe" prerelease=true
+          elif [ "$stage" = rc ]; then
+            [ "$n" -le 3 ] || { echo "::error::release candidates go up to 3"; exit 1; }
+            build=$((9400 + n * 100 + respin)) setup="xntsrv-$name-setup.exe" prerelease=true
+          elif [ -n "$plus" ]; then
+            build=$((9800 + plus)) setup="xntsrv-$version.$((9800 + plus))-setup.exe" prerelease=false
+          else
+            build=9800 setup="xntsrv-$version-setup.exe" prerelease=false
+          fi
+          echo "$tag: build $build, $setup, pre-release $prerelease"
+          {
+            echo "build=$build"
+            echo "setup=$setup"
+            echo "prerelease=$prerelease"
+          } >> "$GITHUB_OUTPUT"
+          # Notes: the tag's own section if there is one ("## 0.1.6-rc1").
+          if grep -q "^## $name\b" CHANGELOG.md; then echo "notes=$name" >> "$GITHUB_OUTPUT"; fi
 
       - name: Release notes from CHANGELOG.md
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ steps.version.outputs.notes }}
         run: |
           # The section from "## <version>" up to the next "## ".
           awk -v v="$VERSION" '
@@ -100,13 +143,15 @@ jobs:
       actions: write
 
   windows:
-    needs: [server, audio]
+    needs: [check, server, audio]
     uses: ./.github/workflows/windows.yml
     permissions:
       contents: read
       actions: read
     with:
       release: true
+      build: ${{ needs.check.outputs.build }}
+      setup-name: ${{ needs.check.outputs.setup }}
 
   publish:
     needs: [check, windows]
@@ -130,20 +175,22 @@ jobs:
           path: notes
 
       - name: Files and checksums
-        env:
-          VERSION: ${{ needs.check.outputs.version }}
+        id: files
         run: |
-          test -f "dist/xntsrv-$VERSION-setup.exe"
+          setup=$(cd dist && ls xntsrv-*-setup.exe)
+          test "$(echo "$setup" | wc -l)" = 1
+          echo "setup=$setup" >> "$GITHUB_OUTPUT"
           install -m 0755 bridge/xntsrv-bridge dist/xntsrv-bridge-x86_64
-          (cd dist && sha256sum "xntsrv-$VERSION-setup.exe" xntsrv-bridge-x86_64 > SHA256SUMS)
+          (cd dist && sha256sum "$setup" xntsrv-bridge-x86_64 > SHA256SUMS)
           cat dist/SHA256SUMS
 
       # Proof that these files were built by this repository's workflow from
       # the tagged commit (gh attestation verify FILE --repo OWNER/REPO).
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      - if: github.ref_type == 'tag'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
-            dist/xntsrv-${{ needs.check.outputs.version }}-setup.exe
+            dist/${{ steps.files.outputs.setup }}
             dist/xntsrv-bridge-x86_64
 
       - if: github.ref_type != 'tag'
@@ -158,8 +205,11 @@ jobs:
         if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.check.outputs.version }}
-        run: >
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag
-          --title "XNTsrv $VERSION" --notes-file notes/release-notes.md
-          "dist/xntsrv-$VERSION-setup.exe" dist/xntsrv-bridge-x86_64 dist/SHA256SUMS
+          SETUP: ${{ steps.files.outputs.setup }}
+          PRERELEASE: ${{ needs.check.outputs.prerelease }}
+        run: |
+          flags=()
+          if [ "$PRERELEASE" = true ]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "XNTsrv ${GITHUB_REF_NAME#v}" --notes-file notes/release-notes.md "${flags[@]}" \
+            "dist/$SETUP" dist/xntsrv-bridge-x86_64 dist/SHA256SUMS
