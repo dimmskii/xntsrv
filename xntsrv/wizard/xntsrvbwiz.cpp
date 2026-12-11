@@ -424,29 +424,132 @@ static INT_PTR GoTo(HWND page, int id)
 
 static int NextAfterRoutes(const Config &c) { return c.wsl ? IDD_WSL : c.tcp ? IDD_TCP : IDD_SUMMARY; }
 
-/* The summary page's text. */
-static wstring Summary(const Config &c)
+/* ---- the summary ------------------------------------------------------- */
+
+/* The summary page lists the settings the way Windows' own wizards sum up:
+ * a bold heading per part, bulleted lines under it, and a warning (the stock
+ * warning icon) where one is due.  Drawn by the page (an owner-drawn list). */
+enum SummaryKind { kHeading, kBullet, kWarning };
+struct SummaryLine {
+    SummaryKind kind;
+    wstring text;
+};
+static std::vector<SummaryLine> g_summary;
+static HFONT g_boldFont;
+
+static std::vector<SummaryLine> Summary(const Config &c)
 {
-    auto route = [](bool on, bool audio, int encryption) {
-        if (!on)
-            return Text(IDS_OFF);
-        return Text(IDS_ON) + L", " + Text(audio ? IDS_SUM_SOUND : IDS_SUM_NOSOUND) + L", " +
-               Text(encryption == 2 ? IDS_ENC2 : encryption == 1 ? IDS_ENC1 : IDS_ENC0);
-    };
-    wstring s = Format(IDS_SUM_SESSION, Text(c.session ? IDS_ON : IDS_OFF)) + L"\r\n";
-    s += Format(IDS_SUM_WSL, route(c.wsl, c.wslAudio, c.wslEncryption)) + L"\r\n";
-    if (c.wsl) {
+    std::vector<SummaryLine> l;
+    auto encryption = [](int e) { return Format(IDS_SB_ENCRYPTION, Text(e == 2 ? IDS_ENC2 : e == 1 ? IDS_ENC1 : IDS_ENC0)); };
+    l.push_back({ kHeading, Text(IDS_SH_SESSION) });
+    l.push_back({ kBullet, Text(c.session ? IDS_SB_SESSION_ON : IDS_SB_SESSION_OFF) });
+
+    l.push_back({ kHeading, Text(IDS_SH_WSL) });
+    if (!c.wsl) {
+        l.push_back({ kBullet, Text(IDS_SB_OFF) });
+    } else {
+        l.push_back({ kBullet, Text(IDS_SB_ON_WSL) });
+        l.push_back({ kBullet, Text(c.wslAudio ? IDS_SB_SOUND_ON : IDS_SB_SOUND_OFF) });
+        l.push_back({ kBullet, encryption(c.wslEncryption) });
         wstring names;
         for (const Distribution &d : c.distributions)
             if (d.ticked)
                 names += (names.empty() ? L"" : L", ") + d.wsl.name;
-        s += Format(IDS_SUM_BRIDGE, c.installBridge && !names.empty() ? names : Text(IDS_SUM_BRIDGE_NONE)) + L"\r\n";
+        l.push_back({ kBullet, !c.installBridge ? Text(IDS_SB_BRIDGE_LATER)
+                               : names.empty()  ? Text(IDS_SB_BRIDGE_NONE)
+                                                : Format(IDS_SB_BRIDGE, names) });
+        l.push_back({ kBullet, Format(IDS_SB_DEFAULT, c.defaultDistribution.empty() ? Text(IDS_DISTRO_AUTOMATIC)
+                                                                                   : c.defaultDistribution) });
+        if (c.wslEncryption < 2)
+            l.push_back({ kWarning, Text(IDS_SW_UNENCRYPTED) });
     }
-    s += Format(IDS_SUM_TCP, route(c.tcp, c.tcpAudio, c.tcpEncryption)) + L"\r\n";
+
+    l.push_back({ kHeading, Text(IDS_SH_TCP) });
+    if (!c.tcp) {
+        l.push_back({ kBullet, Text(IDS_SB_OFF) });
+    } else {
+        l.push_back({ kBullet, Text(IDS_SB_ON_TCP) });
+        l.push_back({ kBullet, Text(c.tcpAudio ? IDS_SB_SOUND_ON : IDS_SB_SOUND_OFF) });
+        l.push_back({ kBullet, encryption(c.tcpEncryption) });
+        if (c.tcpEncryption < 2)
+            l.push_back({ kWarning, Text(IDS_SW_UNENCRYPTED) });
+    }
     if (!c.wsl && !c.tcp)
-        s += L"\r\n" + Text(IDS_NOTHING) + L"\r\n";
-    s += L"\r\n" + Text(IDS_SUM_APPLY);
-    return s;
+        l.push_back({ kWarning, Text(IDS_NOTHING) });
+    return l;
+}
+
+static void FillSummary(HWND page)
+{
+    HWND list = GetDlgItem(page, IDC_SUMMARY_LIST);
+    g_summary = Summary(g_config);
+    SendMessageW(list, LB_RESETCONTENT, 0, 0);
+    for (size_t i = 0; i < g_summary.size(); i++)
+        SendMessageW(list, LB_ADDSTRING, 0, (LPARAM)i);
+}
+
+static void MeasureSummary(HWND page, MEASUREITEMSTRUCT *m)
+{
+    HWND list = GetDlgItem(page, IDC_SUMMARY_LIST);
+    HDC dc = GetDC(list);
+    HGDIOBJ old = SelectObject(dc, (HFONT)SendMessageW(list, WM_GETFONT, 0, 0));
+    TEXTMETRICW tm = {};
+    GetTextMetricsW(dc, &tm);
+    SelectObject(dc, old);
+    ReleaseDC(list, dc);
+    int line = tm.tmHeight + tm.tmExternalLeading;
+    const SummaryLine &l = g_summary[m->itemData < g_summary.size() ? m->itemData : 0];
+    /* Space above each heading but the first. */
+    m->itemHeight = (UINT)(l.kind == kHeading ? line + (m->itemData ? line / 2 : 0) : line + line / 6);
+}
+
+static void DrawSummary(const DRAWITEMSTRUCT *d)
+{
+    if (d->itemID == (UINT)-1 || d->itemData >= g_summary.size())
+        return;
+    const SummaryLine &l = g_summary[d->itemData];
+    HDC dc = d->hDC;
+    RECT r = d->rcItem;
+    FillRect(dc, &r, GetSysColorBrush(COLOR_WINDOW));
+    SetBkMode(dc, TRANSPARENT);
+    HFONT font = (HFONT)SendMessageW(d->hwndItem, WM_GETFONT, 0, 0);
+    if (!g_boldFont) {
+        LOGFONTW lf = {};
+        GetObjectW(font, sizeof lf, &lf);
+        lf.lfWeight = FW_BOLD;
+        g_boldFont = CreateFontIndirectW(&lf);
+    }
+    HGDIOBJ old = SelectObject(dc, l.kind == kHeading ? g_boldFont : font);
+    TEXTMETRICW tm = {};
+    GetTextMetricsW(dc, &tm);
+    int indent = tm.tmAveCharWidth * 2;
+    RECT text = r;
+    text.top = r.bottom - tm.tmHeight - (l.kind == kHeading ? 0 : tm.tmHeight / 12);
+    if (l.kind == kHeading) {
+        SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
+    } else if (l.kind == kBullet) {
+        /* A green round bullet, in the dialog font: smooth at any scale. */
+        RECT bullet = text;
+        bullet.left += indent;
+        SetTextColor(dc, RGB(0x10, 0x8a, 0x2e));
+        DrawTextW(dc, L"\x25CF", 1, &bullet, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
+        SIZE size = {};
+        GetTextExtentPoint32W(dc, L"\x25CF", 1, &size);
+        text.left = bullet.left + size.cx + tm.tmAveCharWidth;
+        SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
+    } else {
+        int side = GetSystemMetrics(SM_CXSMICON);
+        SHSTOCKICONINFO info = {};
+        info.cbSize = sizeof info;
+        if (SUCCEEDED(SHGetStockIconInfo(SIID_WARNING, SHGSI_ICON | SHGSI_SMALLICON, &info))) {
+            DrawIconEx(dc, r.left + indent, text.top + (tm.tmHeight - side) / 2, info.hIcon, side, side, 0, NULL, DI_NORMAL);
+            DestroyIcon(info.hIcon);
+        }
+        text.left = r.left + indent + side + tm.tmAveCharWidth;
+        SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
+    }
+    DrawTextW(dc, l.text.c_str(), (int)l.text.size(), &text, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+    SelectObject(dc, old);
 }
 
 static void ReadDistributions(HWND page);
@@ -641,6 +744,16 @@ static INT_PTR CALLBACK PageProc(HWND page, UINT msg, WPARAM wParam, LPARAM lPar
         PropSheet_SetWizButtons(sheet, PSWIZB_FINISH);
         return TRUE;
     }
+    if (msg == WM_MEASUREITEM && wParam == IDC_SUMMARY_LIST) {
+        MeasureSummary(page, (MEASUREITEMSTRUCT *)lParam);
+        return TRUE;
+    }
+    if (msg == WM_DRAWITEM && wParam == IDC_SUMMARY_LIST) {
+        DrawSummary((const DRAWITEMSTRUCT *)lParam);
+        return TRUE;
+    }
+    if (msg == WM_CTLCOLORLISTBOX) /* the page's own white, not a list's */
+        return (INT_PTR)GetSysColorBrush(COLOR_WINDOW);
     if (msg != WM_NOTIFY)
         return FALSE;
 
@@ -674,7 +787,7 @@ static INT_PTR CALLBACK PageProc(HWND page, UINT msg, WPARAM wParam, LPARAM lPar
             SetEncryption(page, IDC_TCP_ENC2, c.tcpEncryption);
             break;
         case IDD_SUMMARY:
-            SetDlgItemTextW(page, IDC_SUMMARY_TEXT, Summary(c).c_str());
+            FillSummary(page);
             break;
         case IDD_APPLY:
             /* No way back from here, and no closing until it is done. */

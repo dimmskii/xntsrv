@@ -32,7 +32,7 @@
 #define IDC_TCP_LINK 1045
 #define IDC_TCP_WARNICON 1046
 #define IDC_TCP_WARNTEXT 1047
-#define IDC_SUMMARY_TEXT 1050
+#define IDC_SUMMARY_LIST 1050
 #define IDC_DISTRO_LIST 1060
 #define IDC_DISTRO_DEFAULT 1061
 #define IDC_DISTRO_INSTALL 1062 /* the two radio buttons, in this order */
@@ -50,17 +50,9 @@
 #define IDS_HEAD_WSL 5
 #define IDS_HEAD_TCP 6
 #define IDS_HEAD_SUMMARY 7
-#define IDS_ON 10
-#define IDS_OFF 11
-#define IDS_SUM_SESSION 12
-#define IDS_SUM_WSL 13
-#define IDS_SUM_TCP 14
-#define IDS_SUM_SOUND 15
-#define IDS_SUM_NOSOUND 16
 #define IDS_ENC2 17
 #define IDS_ENC1 18
 #define IDS_ENC0 19
-#define IDS_SUM_APPLY 20
 #define IDS_DONE 21
 #define IDS_DONE_TCP 22
 #define IDS_CANCELLED 23
@@ -70,8 +62,6 @@
 #define IDS_NOTHING 27
 #define IDS_HEAD_DISTROS 30
 #define IDS_HEAD_APPLY 31
-#define IDS_SUM_BRIDGE 32
-#define IDS_SUM_BRIDGE_NONE 33
 #define IDS_APPLY_SERVICES 34
 #define IDS_APPLY_OK 35
 #define IDS_APPLY_BRIDGE 36
@@ -92,3 +82,19 @@
 #define IDS_DISTRO_COL_NOTE 51
 #define IDS_APPLY_BUTTON 52
 #define IDS_NEXT_BUTTON 53
+#define IDS_SH_SESSION 60 /* summary: headings, bullets, warnings */
+#define IDS_SH_WSL 61
+#define IDS_SH_TCP 62
+#define IDS_SB_SESSION_ON 63
+#define IDS_SB_SESSION_OFF 64
+#define IDS_SB_OFF 65
+#define IDS_SB_ON_WSL 66
+#define IDS_SB_ON_TCP 67
+#define IDS_SB_SOUND_ON 68
+#define IDS_SB_SOUND_OFF 69
+#define IDS_SB_ENCRYPTION 70
+#define IDS_SB_BRIDGE 71
+#define IDS_SB_BRIDGE_LATER 72
+#define IDS_SB_BRIDGE_NONE 73
+#define IDS_SB_DEFAULT 74
+#define IDS_SW_UNENCRYPTED 75
