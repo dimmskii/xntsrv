@@ -772,6 +772,11 @@ winWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
         return 0;
     }
 
+    case WM_INPUT:
+        /* Raw mouse movement (winmouse.c); DefWindowProc then cleans up */
+        winMouseRawInput(wParam, lParam);
+        break;
+
     case WM_MOUSEMOVE:
         if (wParam & (MK_LBUTTON|MK_RBUTTON|MK_MBUTTON))
         {
@@ -1169,6 +1174,9 @@ winWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
 
         /* Activate or deactivate */
         s_pScreenPriv->fActive = wParam;
+
+        /* Confine the Windows pointer again, or let it go (winmouse.c) */
+        winMouseSetClip(s_pScreenPriv->fActive);
 
         /* Reshow the Windows mouse cursor if we are being deactivated */
         if (g_fSoftwareCursor && !s_pScreenPriv->fActive && !g_fCursor) {

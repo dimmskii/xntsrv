@@ -337,7 +337,187 @@ winEnqueueMotion(int x, int y)
     valuators[1] = y;
 
     valuator_mask_set_range(&mask, 0, 2, valuators);
-    QueuePointerEvents(g_pwinPointer, MotionNotify, 0,
-                       POINTER_ABSOLUTE | POINTER_SCREEN, &mask);
 
+    /*
+     * No raw event: these are positions, while raw motion (XInput2's
+     * RawMotion, which SDL's relative mouse mode reads) is taken as
+     * movement. Raw motion comes from Windows' Raw Input instead, through
+     * g_pwinRawPointer (winMouseRawInput).
+     */
+    QueuePointerEvents(g_pwinPointer, MotionNotify, 0,
+                       POINTER_ABSOLUTE | POINTER_SCREEN | POINTER_NORAW,
+                       &mask);
+
+}
+
+/*
+ * The raw pointer: a second pointer device that carries only raw motion
+ * events, with the mouse's own movement as Windows' Raw Input reports it
+ * (unaccelerated, and not stopped by the edge of the screen), as
+ * Xwayland's relative pointer does. It never moves the X pointer; the
+ * Windows pointer device does that.
+ */
+
+int
+winRawMouseProc(DeviceIntPtr pDevice, int iState)
+{
+    CARD8 map[4] = { 0, 1, 2, 3 };
+    Atom btn_labels[3];
+    Atom axes_labels[2];
+    RAWINPUTDEVICE rid = {
+        .usUsagePage = 0x01,    /* generic desktop */
+        .usUsage = 0x02,        /* mouse */
+    };
+
+    switch (iState) {
+    case DEVICE_INIT:
+        btn_labels[0] = XIGetKnownProperty(BTN_LABEL_PROP_BTN_LEFT);
+        btn_labels[1] = XIGetKnownProperty(BTN_LABEL_PROP_BTN_MIDDLE);
+        btn_labels[2] = XIGetKnownProperty(BTN_LABEL_PROP_BTN_RIGHT);
+        axes_labels[0] = XIGetKnownProperty(AXIS_LABEL_PROP_REL_X);
+        axes_labels[1] = XIGetKnownProperty(AXIS_LABEL_PROP_REL_Y);
+
+        /* Buttons are never sent, but a pointer without any confuses some
+           clients (XGetPointerMapping) */
+        InitPointerDeviceStruct(&pDevice->public, map, 3, btn_labels,
+                                (PtrCtrlProcPtr) NoopDDA,
+                                GetMotionHistorySize(), 2, axes_labels);
+        break;
+
+    case DEVICE_ON:
+        /* No window and no RIDEV_INPUTSINK: WM_INPUT goes to the window
+           with the keyboard focus, so only while an X window has it */
+        if (!RegisterRawInputDevices(&rid, 1, sizeof(rid)))
+            ErrorF("winRawMouseProc - RegisterRawInputDevices failed: "
+                   "%u\n", (unsigned) GetLastError());
+        pDevice->public.on = TRUE;
+        break;
+
+    case DEVICE_CLOSE:
+    case DEVICE_OFF:
+        if (pDevice->public.on) {
+            rid.dwFlags = RIDEV_REMOVE;
+            RegisterRawInputDevices(&rid, 1, sizeof(rid));
+        }
+        winMouseSetClip(FALSE);
+        pDevice->public.on = FALSE;
+        break;
+    }
+    return Success;
+}
+
+/*
+ * WM_INPUT: one movement of the mouse, as a raw motion event.
+ */
+void
+winMouseRawInput(WPARAM wParam, LPARAM lParam)
+{
+    static Bool s_fHaveAbsolute = FALSE;
+    static LONG s_lAbsoluteX, s_lAbsoluteY;
+    RAWINPUT ri;
+    UINT cb = sizeof(ri);
+    LONG dx, dy;
+    ValuatorMask mask;
+
+    if (g_pwinRawPointer == NULL || !g_pwinRawPointer->public.on
+        || GET_RAWINPUT_CODE_WPARAM(wParam) != RIM_INPUT)
+        return;
+
+    if (GetRawInputData((HRAWINPUT) lParam, RID_INPUT, &ri, &cb,
+                        sizeof(RAWINPUTHEADER)) == (UINT) -1
+        || ri.header.dwType != RIM_TYPEMOUSE)
+        return;
+
+    dx = ri.data.mouse.lLastX;
+    dy = ri.data.mouse.lLastY;
+
+    if (ri.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE) {
+        /* Tablets, remote desktops and virtual machines report positions,
+           0 to 65535 across the screen: take the difference */
+        Bool fVirtual = (ri.data.mouse.usFlags & MOUSE_VIRTUAL_DESKTOP) != 0;
+        LONG x = MulDiv(dx, GetSystemMetrics(fVirtual ? SM_CXVIRTUALSCREEN
+                                                       : SM_CXSCREEN), 65535);
+        LONG y = MulDiv(dy, GetSystemMetrics(fVirtual ? SM_CYVIRTUALSCREEN
+                                                       : SM_CYSCREEN), 65535);
+
+        dx = s_fHaveAbsolute ? x - s_lAbsoluteX : 0;
+        dy = s_fHaveAbsolute ? y - s_lAbsoluteY : 0;
+        s_lAbsoluteX = x;
+        s_lAbsoluteY = y;
+        s_fHaveAbsolute = TRUE;
+    }
+
+    if (dx == 0 && dy == 0)
+        return;
+
+    valuator_mask_zero(&mask);
+    valuator_mask_set(&mask, 0, dx);
+    valuator_mask_set(&mask, 1, dy);
+    QueuePointerEvents(g_pwinRawPointer, MotionNotify, 0,
+                       POINTER_RELATIVE | POINTER_RAWONLY, &mask);
+}
+
+/*
+ * Confining the pointer. An X grab can confine the pointer to a window
+ * (SDL's relative mouse mode does), but in multiwindow mode the Windows
+ * pointer goes where it likes, and clicks with it land in other programs.
+ * So the confinement is passed on to Windows with ClipCursor, while one of
+ * our windows is active.
+ */
+
+static Bool g_fClipWanted = FALSE;
+static Bool g_fClipped = FALSE;
+static RECT g_rcClip;
+
+void
+winMouseSetClip(Bool fActive)
+{
+    if (g_fClipWanted && fActive) {
+        g_fClipped = ClipCursor(&g_rcClip);
+    }
+    else if (g_fClipped) {
+        ClipCursor(NULL);
+        g_fClipped = FALSE;
+    }
+}
+
+void
+winConstrainCursor(DeviceIntPtr pDev, ScreenPtr pScreen, BoxPtr pBox)
+{
+    winScreenPriv(pScreen);
+    winScreenInfo *pScreenInfo = pScreenPriv->pScreenInfo;
+    POINT ptOrigin = { 0, 0 };
+
+    pScreen->ConstrainCursor = pScreenPriv->ConstrainCursor;
+    (*pScreen->ConstrainCursor) (pDev, pScreen, pBox);
+    pScreen->ConstrainCursor = winConstrainCursor;
+
+    if (pDev != inputInfo.pointer)
+        return;
+
+    if (pBox->x1 <= 0 && pBox->y1 <= 0
+        && pBox->x2 >= pScreen->width && pBox->y2 >= pScreen->height) {
+        g_fClipWanted = FALSE;
+    }
+    else {
+        /* Root window to Windows screen coordinates, the reverse of what
+           the window procedures do with WM_MOUSEMOVE */
+        if (pScreenInfo->fMultiWindow || pScreenInfo->fRootless) {
+            ptOrigin.x = GetSystemMetrics(SM_XVIRTUALSCREEN);
+            ptOrigin.y = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        }
+        else {
+            ClientToScreen(pScreenPriv->hwndScreen, &ptOrigin);
+        }
+        ptOrigin.x += pScreenInfo->dwXOffset;
+        ptOrigin.y += pScreenInfo->dwYOffset;
+
+        g_rcClip.left = ptOrigin.x + pBox->x1;
+        g_rcClip.top = ptOrigin.y + pBox->y1;
+        g_rcClip.right = ptOrigin.x + pBox->x2;
+        g_rcClip.bottom = ptOrigin.y + pBox->y2;
+        g_fClipWanted = TRUE;
+    }
+
+    winMouseSetClip(pScreenPriv->fActive);
 }

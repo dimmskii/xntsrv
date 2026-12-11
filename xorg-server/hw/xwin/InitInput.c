@@ -47,6 +47,7 @@ int winProcEstablishConnection(ClientPtr /* client */ );
  */
 
 DeviceIntPtr g_pwinPointer;
+DeviceIntPtr g_pwinRawPointer;
 DeviceIntPtr g_pwinKeyboard;
 
 /* Called from dix/dispatch.c */
@@ -100,6 +101,15 @@ InitInput(int argc, char *argv[])
                         FALSE) != Success)
         FatalError("InitInput - Failed to allocate slave devices.\n");
 
+    /* Raw motion only (winmouse.c); attached to the core pointer when the
+       devices are enabled */
+    g_pwinRawPointer = AddInputDevice(serverClient, winRawMouseProc, TRUE);
+    if (g_pwinRawPointer) {
+        g_pwinRawPointer->name = strdup("Windows raw pointer");
+        g_pwinRawPointer->type = SLAVE;
+        g_pwinRawPointer->spriteInfo->spriteOwner = FALSE;
+    }
+
     mieqInit();
 
     /* Do not nitialize the mode key states here yet since the keyboard device is not started yet
@@ -128,5 +138,6 @@ CloseInput(void)
 {
     mieqFini();
     g_pwinPointer=NULL;
+    g_pwinRawPointer=NULL;
     g_pwinKeyboard=NULL;
 }
