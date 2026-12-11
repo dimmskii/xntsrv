@@ -44,8 +44,8 @@ Unicode true
 ; Which components are installed, one DWORD each (1 or 0).  Under the key
 ; xntsrv-register writes, so xntsrv-unregister removes it too.
 !define COMPKEY "SOFTWARE\XNTsrv\Components"
-; Upstream's own icon and licence text, used as they are.
-!define ICON "..\..\xorg-server\hw\xwin\X.ico"
+; XNTsrv's icon (xntsrv/xntsrv.ico), and upstream's licence text as it is.
+!define ICON "..\xntsrv.ico"
 !define LICENCE "..\..\COPYING"
 
 Name "XNTsrv"

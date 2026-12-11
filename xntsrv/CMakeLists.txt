@@ -34,7 +34,8 @@ message(STATUS "XNTsrv ${XNTSRV_VERSION_TEXT}.${XNTSRV_BUILD_TEXT} (${XNTSRV_COM
 # xntsrv_program(<name> <source> [WIN32] [more sources])
 function(xntsrv_program name source)
   add_executable(${name} ${ARGN} ${source} ${CMAKE_SOURCE_DIR}/common/version.rc)
-  target_include_directories(${name} PRIVATE ${CMAKE_BINARY_DIR}/generated)
+  # The generated build header, and xntsrv.ico for version.rc.
+  target_include_directories(${name} PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_SOURCE_DIR})
   target_link_libraries(${name} PRIVATE bcrypt shell32 ole32 oleaut32 advapi32 user32 gdi32 ws2_32 iphlpapi wtsapi32 userenv)
   if(MSVC)
     target_compile_options(${name} PRIVATE /W4 /WX /utf-8)

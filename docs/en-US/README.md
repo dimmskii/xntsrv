@@ -1,4 +1,6 @@
-# XNTsrv documentation
+# <img src="../assets/icons/xntsrv-256.webp" width="40" height="40" alt=""> XNTsrv documentation
+
+*A better, up-to-date alternative to WSLg, and an X server for Windows.*
 
 ## Screenshots
 

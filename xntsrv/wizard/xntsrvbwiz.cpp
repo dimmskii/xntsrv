@@ -399,24 +399,20 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
         handles.push_back(h);
     }
 
-    /* XNTsrv's icon, from the server beside this program. */
-    wstring server = xnt::ProgramDir() + L"\\xntsrv-server.exe";
-    HICON icon = ExtractIconW(instance, server.c_str(), 0);
+    /* XNTsrv's icon, this program's own (common/version.rc). */
     wstring title = Text(IDS_TITLE);
 
     PROPSHEETHEADERW h = {};
     h.dwSize = sizeof h;
-    h.dwFlags = PSH_WIZARD | PSH_AEROWIZARD | PSH_USECALLBACK | (icon && icon != (HICON)1 ? PSH_USEHICON : 0);
+    h.dwFlags = PSH_WIZARD | PSH_AEROWIZARD | PSH_USECALLBACK | PSH_USEICONID;
     h.pfnCallback = SheetCallback;
     h.hInstance = instance;
-    h.hIcon = icon;
+    h.pszIcon = MAKEINTRESOURCEW(1);
     h.pszCaption = title.c_str();
     h.nPages = (UINT)handles.size();
     h.phpage = handles.data();
 
     g_selfTestPages = (int)ARRAYSIZE(pages);
     PropertySheetW(&h);
-    if (icon && icon != (HICON)1)
-        DestroyIcon(icon);
     return g_selfTest && !g_selfTestOk ? 1 : 0;
 }
