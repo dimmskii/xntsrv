@@ -16,7 +16,9 @@ on:
       - '**'
       - '!xntsrv/**'
       - '!.github/**'
+      - '!docs/**'
       - '!TODO.md'
+      - '!CHANGELOG.md'
       - 'xntsrv/build/**'
       - '.github/workflows/server.yml'
   pull_request:
@@ -24,7 +26,9 @@ on:
       - '**'
       - '!xntsrv/**'
       - '!.github/**'
+      - '!docs/**'
       - '!TODO.md'
+      - '!CHANGELOG.md'
       - 'xntsrv/build/**'
       - '.github/workflows/server.yml'
 

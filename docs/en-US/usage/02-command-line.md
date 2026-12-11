@@ -20,3 +20,11 @@ The services can run in the foreground for troubleshooting, saying what they do 
 and press Ctrl+C to stop; start the service again afterwards.
 
 `xntsrv-reset`, from an administrator prompt, removes XNTsrv's services and settings, and every user's own files (cookies, user key, generated themes); it asks first, unless given `--yes`.
+
+<!-- Page footer: previous, contents, next, in the reading order of README.md. -->
+
+---
+
+← [Sound](01-sound.md) · [Contents](../README.md) · [Encryption](../security/00-encryption.md) →
+
+<!-- /Page footer -->

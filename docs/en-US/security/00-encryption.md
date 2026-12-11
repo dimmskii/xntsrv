@@ -48,3 +48,11 @@ and to go back to the default, `reg delete HKLM\SOFTWARE\XNTsrv\TCP /v Encryptio
 
 - **In the guest:** `journalctl -u xntsrv-bridge | grep -i -E 'encrypt|key'` says which key the bridge uses, or that it has none.
 - **On Windows:** the services' console mode (see [The command line](../usage/02-command-line.md)) logs each connection as encrypted, with the key exchange it used and whose display it went to, or why it was refused.
+
+<!-- Page footer: previous, contents, next, in the reading order of README.md. -->
+
+---
+
+← [The command line](../usage/02-command-line.md) · [Contents](../README.md) · [Routes and services](01-routes.md) →
+
+<!-- /Page footer -->

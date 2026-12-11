@@ -11,3 +11,11 @@ Check from WSL with `pactl info`: it should name the server `pulseaudio` and an 
 With several users logged in at once, each user's sound server runs beside their X server, on port 4713+N for display N.
 
 On Linux machines other than WSL, and in WSL distributions with a desktop of their own, see the sound notes in [Other Linux machines](../setup/02-setup-tcp.md#desktop-guests).
+
+<!-- Page footer: previous, contents, next, in the reading order of README.md. -->
+
+---
+
+← [Using XNTsrv](00-usage.md) · [Contents](../README.md) · [The command line](02-command-line.md) →
+
+<!-- /Page footer -->

@@ -43,3 +43,11 @@ Branches: `master` is XNTsrv; `upstream` is an untouched mirror of VcXsrv `maste
 3. Tag and push: `git tag v<version> && git push origin v<version>`.
 
 The `release` workflow builds everything again from the tagged commit, runs the system test, and leaves a draft release with the installer, the static bridge, `SHA256SUMS` and a build attestation; check it and publish it. Started by hand, or by a pull request that changes it, the workflow is a dry run that keeps the files as an artifact instead.
+
+<!-- Page footer: previous, contents, next, in the reading order of README.md. -->
+
+---
+
+← [If something does not work](troubleshooting.md) · [Contents](README.md)
+
+<!-- /Page footer -->

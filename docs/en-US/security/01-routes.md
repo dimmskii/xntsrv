@@ -17,3 +17,11 @@ Each Windows user gets a display of their own when they first log in (the first 
 - **TCP:** the service listens on 6000+N (and 4713+N for sound) for every display. An encrypted connection goes to its key's user's display, whichever of those ports it came in on. An unencrypted one, where allowed, goes to the display its port names, so a program connecting without a bridge picks its user with `DISPLAY=host:N`.
 
 The firewall rule for the TCP service opens ports 6000-6063 and 4713-4776 to the local subnet only.
+
+<!-- Page footer: previous, contents, next, in the reading order of README.md. -->
+
+---
+
+← [Encryption](00-encryption.md) · [Contents](../README.md) · [If something does not work](../troubleshooting.md) →
+
+<!-- /Page footer -->

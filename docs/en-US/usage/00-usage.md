@@ -33,3 +33,11 @@ Known limits: in Windows' dark mode the classic colours stay light, so GTK's own
 ## OpenGL
 
 Programs render OpenGL in software inside WSL by default (`llvmpipe`). Under WSL, Mesa's Direct3D 12 driver draws on your Windows graphics card instead: `GALLIUM_DRIVER=d3d12 program`. OpenGL through the X server itself (`LIBGL_ALWAYS_INDIRECT=1`) reaches the Windows card too, but only offers OpenGL 1.4.
+
+<!-- Page footer: previous, contents, next, in the reading order of README.md. -->
+
+---
+
+← [Uninstalling](../setup/03-uninstall.md) · [Contents](../README.md) · [Sound](01-sound.md) →
+
+<!-- /Page footer -->

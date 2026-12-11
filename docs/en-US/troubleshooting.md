@@ -24,3 +24,11 @@ On the Windows side, check that **XNTsrv WSL** (or **XNTsrv TCP**) and **XNTsrv 
 | `pactl info` says `Connection failure: Connection refused` | The X server is not running, or was started with `-A`, or the Audio component is not installed. Over TCP: the TCP service's `Audio` value is not 1. |
 | `pactl info` says `Connection failure: Access denied` | `PULSE_COOKIE` does not point at your sound cookie. |
 | A terminal closed during the bridge update, and nothing works now | The terminal was an XNTsrv window and closed when the bridge stopped, which stopped the update half way. Run the update again from another terminal, or detached (see [Updating](setup/01-setup-wsl.md#updating-and-removing)). |
+
+<!-- Page footer: previous, contents, next, in the reading order of README.md. -->
+
+---
+
+← [Routes and services](security/01-routes.md) · [Contents](README.md) · [For developers](developers.md) →
+
+<!-- /Page footer -->

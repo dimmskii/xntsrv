@@ -44,4 +44,12 @@ sudo setsid bash /tmp/xntsrv-update.sh </dev/null >/tmp/xntsrv-update.log 2>&1 &
 
 Uninstalling leaves the distribution packages installed for sound.
 
-Next: [using XNTsrv](../usage/00-usage.md).
+WSL only? Skip the next two pages: go on to [Using XNTsrv](../usage/00-usage.md).
+
+<!-- Page footer: previous, contents, next, in the reading order of README.md. -->
+
+---
+
+← [Installation on Windows](00-installation.md) · [Contents](../README.md) · [Other Linux machines and VMware guests (TCP)](02-setup-tcp.md) →
+
+<!-- /Page footer -->

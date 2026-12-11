@@ -9,3 +9,11 @@ curl -fsSL https://raw.githubusercontent.com/dimmskii/xntsrv/master/xntsrv/bridg
 ```
 
 It leaves the distribution packages installed for sound, and `/etc/xntsrv` (the key and cookies you copied in, and `bridge.conf`), since you created those.
+
+<!-- Page footer: previous, contents, next, in the reading order of README.md. -->
+
+---
+
+← [Other Linux machines and VMware guests (TCP)](02-setup-tcp.md) · [Contents](../README.md) · [Using XNTsrv](../usage/00-usage.md) →
+
+<!-- /Page footer -->

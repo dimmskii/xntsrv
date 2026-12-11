@@ -58,3 +58,11 @@ Programs drawn on XNTsrv render in software inside the guest (`llvmpipe`), since
 
 - **Windows' GPU**, through XNTsrv: `LIBGL_ALWAYS_INDIRECT=1 program`. Only OpenGL 1.4, so it suits simple programs only.
 - **VMware's GPU**, with [VirtualGL](https://virtualgl.org)'s EGL back end: `vglrun -d /dev/dri/card0 program`, after adding your user to the `video` and `render` groups. Up to OpenGL 4.3; each frame is sent to XNTsrv as a picture.
+
+<!-- Page footer: previous, contents, next, in the reading order of README.md. -->
+
+---
+
+← [WSL: the bridge](01-setup-wsl.md) · [Contents](../README.md) · [Uninstalling](03-uninstall.md) →
+
+<!-- /Page footer -->

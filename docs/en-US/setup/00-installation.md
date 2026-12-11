@@ -42,4 +42,10 @@ You need Windows 10 or 11 (64-bit) with WSL 2. Linux machines other than WSL (VM
    wsl --shutdown
    ```
 
-Next: [install the bridge in WSL](01-setup-wsl.md).
+<!-- Page footer: previous, contents, next, in the reading order of README.md. -->
+
+---
+
+[Contents](../README.md) · [WSL: the bridge](01-setup-wsl.md) →
+
+<!-- /Page footer -->
