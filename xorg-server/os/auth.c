@@ -114,7 +114,11 @@ LoadAuthorization(void)
         return 0;
 
     errno = 0;
-    f = Fopen(authorization_file, "r");
+    /* XNTsrv: "rb", not "r". In text mode Windows ends the file at a byte
+     * 0x1A and shrinks 0x0D 0x0A to 0x0A, and the cookie is 16 random bytes:
+     * about one cookie in 16 read as no entry at all, which turns local
+     * access on, letting this computer's clients in without a cookie. */
+    f = Fopen(authorization_file, "rb");
     if (!f) {
         LogMessageVerb(X_ERROR, 0,
                        "Failed to open authorization file \"%s\": %s\n",
