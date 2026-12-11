@@ -94,6 +94,13 @@ Copy-Item -Recurse (Join-Path $PSScriptRoot '..\appearance\theme') (Join-Path $O
 # The Linux-side forwarder, to be copied into the guest from /mnt/c.
 New-Item -ItemType Directory -Force (Join-Path $Root 'guest') | Out-Null
 Copy-Item $Bridge (Join-Path $Root 'guest\xntsrv-bridge')
+# Its install, update and uninstall scripts, which the Bridge Service Setup
+# Wizard runs in WSL distributions (and anyone can, from /mnt/c).  With LF
+# line endings, whatever the checkout gave them: bash cannot run CRLF.
+foreach ($script in 'xntsrv-install.sh', 'xntsrv-update.sh', 'xntsrv-uninstall.sh') {
+    $text = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "..\bridge\$script")) -replace "`r`n", "`n"
+    [IO.File]::WriteAllText((Join-Path $Root "guest\$script"), $text, (New-Object Text.UTF8Encoding $false))
+}
 
 # The audio server: only its programs and modules.  XNTsrv's launcher gives
 # it its whole configuration, so the sample configuration is left out.

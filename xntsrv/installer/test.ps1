@@ -55,6 +55,10 @@ function OnPath { ([Environment]::GetEnvironmentVariable('Path', 'Machine') -spl
 # Which optional components are there, on disk and as remembered for the next upgrade.
 function CheckComponents([string] $pass, [bool] $services, [bool] $guest, [bool] $audio, [bool] $path) {
     Check "$pass`: guest files $(if ($guest) { 'installed' } else { 'absent' })" ((Test-Path "$dir\guest\xntsrv-bridge") -eq $guest)
+    if ($guest) {
+        $script = [IO.File]::ReadAllBytes("$dir\guest\xntsrv-install.sh")
+        Check "$pass`: the bridge install script beside it, with LF line endings" ($script.Length -gt 0 -and -not ($script -contains 13))
+    }
     Check "$pass`: audio component $(if ($audio) { 'installed' } else { 'absent' })" ((Test-Path "$dir\audio\bin\pulseaudio.exe") -eq $audio)
     Check "$pass`: install folder $(if ($path) { 'on' } else { 'not on' }) PATH" ((OnPath) -eq $path)
     Check "$pass`: choices remembered" ((Component 'Services') -eq [int]$services -and (Component 'Guest') -eq [int]$guest -and
