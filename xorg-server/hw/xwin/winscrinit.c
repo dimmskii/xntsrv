@@ -333,6 +333,10 @@ winFinishScreenInitFB(int i, ScreenPtr pScreen, int argc, char **argv)
     winDebug("winFinishScreenInitFB - Calling miDCInitialize ()\n");
     miDCInitialize(pScreen, &g_winPointerCursorFuncs);
 
+    /* Pass pointer confinement on to Windows (winmouse.c) */
+    pScreenPriv->ConstrainCursor = pScreen->ConstrainCursor;
+    pScreen->ConstrainCursor = winConstrainCursor;
+
     /* KDrive does winCreateDefColormap right after miDCInitialize */
     /* Create a default colormap */
     winDebug("winFinishScreenInitFB - Calling winCreateDefColormap ()\n");

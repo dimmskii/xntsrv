@@ -395,6 +395,7 @@ typedef struct _winPrivScreenRec {
     int iConnectedClients;
 
     CloseScreenProcPtr CloseScreen;
+    ConstrainCursorProcPtr ConstrainCursor;
 
     DWORD dwRedMask;
     DWORD dwGreenMask;
@@ -791,6 +792,15 @@ winMouseButtonsHandle(ScreenPtr pScreen,
 
 void
  winEnqueueMotion(int x, int y);
+
+void
+ winMouseRawInput(WPARAM wParam, LPARAM lParam);
+
+void
+ winMouseSetClip(Bool fActive);
+
+void
+ winConstrainCursor(DeviceIntPtr pDev, ScreenPtr pScreen, BoxPtr pBox);
 
 /*
  * winscrinit.c
