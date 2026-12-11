@@ -652,10 +652,12 @@ winTopLevelWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
                 (*s_pScreenPriv->pwinBltExposedWindowRegion) (s_pScreen, pWin);
         return 0;
 
+    /* BEGIN XNTsrv: raw mouse movement (winmouse.c) */
     case WM_INPUT:
-        /* Raw mouse movement (winmouse.c); DefWindowProc then cleans up */
+        /* DefWindowProc then cleans up */
         winMouseRawInput(wParam, lParam);
         break;
+    /* END XNTsrv */
 
     case WM_MOUSEMOVE:
         if (wParam & (MK_LBUTTON|MK_RBUTTON|MK_MBUTTON))

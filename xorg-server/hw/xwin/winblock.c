@@ -34,7 +34,8 @@
 #include "win.h"
 #include "winmsg.h"
 
-/* Set by winWakeupHandler when it stopped with Windows messages still queued. */
+/* XNTsrv: set by winWakeupHandler when it stopped with Windows messages
+ * still queued. */
 extern Bool g_fWinMessagesLeft;
 
 /* See Porting Layer Definition - p. 6 */
@@ -44,6 +45,7 @@ winBlockHandler(ScreenPtr pScreen, void *pTimeout)
     winScreenPriv(pScreen);
 
 #ifndef HAS_DEVWINDOWS
+    /* BEGIN XNTsrv */
     /* XNTsrv: the wait in xserver_poll() wakes for Windows messages as well
      * as for sockets, so there is no need to wake up every millisecond to
      * look at the message queue.  Only when the wakeup handler left messages
@@ -54,6 +56,7 @@ winBlockHandler(ScreenPtr pScreen, void *pTimeout)
 
     if (g_fWinMessagesLeft && (*timeout < 0 || *timeout > 1))
         *timeout = 1;
+    /* END XNTsrv */
 #endif
 
     /* Signal threaded modules to begin */

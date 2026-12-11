@@ -1,10 +1,12 @@
 -r ../requirements.txt
+# XNTsrv: 3.12.4 before; raised for advisories Dependabot reported
 filelock==4.3.0
 fire==0.5.0
 freezegun==1.5.1
 hypothesis==6.67.1
 mock==5.1.0
 polars==0.19.3
+# XNTsrv: 7.4.2 before; raised for an advisory Dependabot reported
 pytest==9.0.3
 pytest-asyncio==0.21.0
 pytest-cov==3.0.0

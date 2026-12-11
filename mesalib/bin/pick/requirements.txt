@@ -1,2 +1,3 @@
 attrs==23.1.0
+# XNTsrv: 2.1.2 before; raised for an advisory Dependabot reported
 urwid==4.0.7

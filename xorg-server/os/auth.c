@@ -165,13 +165,13 @@ CheckAuthorization(unsigned int name_length,
     int i;
     struct stat buf;
     static time_t lastmod = 0;
-    static off_t lastsize = -1;
+    static off_t lastsize = -1;     /* XNTsrv */
     static Bool loaded = FALSE;
 
     if (!authorization_file || stat(authorization_file, &buf)) {
         if (lastmod != 0) {
             lastmod = 0;
-            lastsize = -1;
+            lastsize = -1;      /* XNTsrv */
             ShouldLoadAuth = TRUE;      /* stat lost, so force reload */
         }
     }

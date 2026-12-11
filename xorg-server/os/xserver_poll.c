@@ -239,6 +239,7 @@ static void map_select_results
 			     Public Functions
 \*---------------------------------------------------------------------------*/
 
+/* BEGIN XNTsrv */
 #if defined(WIN32) && !defined(__CYGWIN__)
 /*
  * XNTsrv: waiting for sockets and Windows messages together.
@@ -323,6 +324,7 @@ static int xnt_select
 int xserver_poll
 	(struct pollfd *pArray, unsigned long n_fds, int timeout)
 #endif
+/* END XNTsrv */
 {
     fd_set  read_descs;                          /* input file descs */
     fd_set  write_descs;                         /* output file descs */

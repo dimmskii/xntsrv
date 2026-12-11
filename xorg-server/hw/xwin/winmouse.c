@@ -47,13 +47,13 @@
 #include "exevents.h"           /* for button/axes labels */
 #include "xserver-properties.h"
 #include "inpututils.h"
-#include "eventstr.h"            /* for raw motion events */
-#include "mi/mi_priv.h"         /* mieqEnqueue */
+#include "eventstr.h"            /* XNTsrv: raw motion events */
+#include "mi/mi_priv.h"         /* XNTsrv: mieqEnqueue */
 
 /* Peek the internal button mapping */
 static CARD8 const *g_winMouseButtonMap = NULL;
 
-static void winMouseRegisterRawInput(Bool fOn);
+static void winMouseRegisterRawInput(Bool fOn);    /* XNTsrv */
 
 /*
  * See Porting Layer Definition - p. 18
@@ -130,15 +130,15 @@ winMouseProc(DeviceIntPtr pDeviceInt, int iState)
 
     case DEVICE_ON:
         pDevice->on = TRUE;
-        winMouseRegisterRawInput(TRUE);
+        winMouseRegisterRawInput(TRUE);     /* XNTsrv */
         break;
 
     case DEVICE_CLOSE:
         g_winMouseButtonMap = NULL;
 
     case DEVICE_OFF:
-        winMouseRegisterRawInput(FALSE);
-        winMouseSetClip(FALSE);
+        winMouseRegisterRawInput(FALSE);    /* XNTsrv */
+        winMouseSetClip(FALSE);             /* XNTsrv */
         pDevice->on = FALSE;
         break;
     }
@@ -346,7 +346,7 @@ winEnqueueMotion(int x, int y)
     valuator_mask_set_range(&mask, 0, 2, valuators);
 
     /*
-     * No raw event: these are positions, while raw motion (XInput2's
+     * XNTsrv: no raw event: these are positions, while raw motion (XInput2's
      * RawMotion, which SDL's relative mouse mode reads) is taken as
      * movement. Raw motion comes from Windows' Raw Input instead
      * (winMouseRawInput).
@@ -356,6 +356,8 @@ winEnqueueMotion(int x, int y)
                        &mask);
 
 }
+
+/* BEGIN XNTsrv */
 
 /*
  * Raw Input: the mouse's own movement (unaccelerated, and not stopped by
@@ -512,3 +514,5 @@ winConstrainCursor(DeviceIntPtr pDev, ScreenPtr pScreen, BoxPtr pBox)
 
     winMouseSetClip(pScreenPriv->fActive);
 }
+
+/* END XNTsrv */
