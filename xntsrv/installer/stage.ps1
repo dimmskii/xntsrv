@@ -135,7 +135,8 @@ VcXsrv is licensed under the GNU GPL version 3 and the X11/MIT family of
 licences.
 
 The xntsrv*.exe programs and guest\xntsrv-bridge are part of XNTsrv and are
-MIT licensed. Their source code is in the repository above.
+MIT licensed. Their source code is in the repository above. XNTsrv's icon
+contains the X Window System logo, from the X.Org Foundation (MIT licence).
 
 xntsrv-service.exe and guest\xntsrv-bridge contain OpenSSL 3.5
 (https://www.openssl.org), for the encrypted routes, built from the copy in

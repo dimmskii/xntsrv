@@ -1,9 +1,13 @@
-// Version information for every XNTsrv program: the four-part version
-// (MAJOR.MINOR.PATCH.BUILD) that Windows shows in a file's properties.
+// Version information and the icon for every XNTsrv program: the four-part
+// version (MAJOR.MINOR.PATCH.BUILD) that Windows shows in a file's
+// properties, and xntsrv.ico (16 and 32 pixels, 8-bit, from iconsrc/).
 //
 // SPDX-License-Identifier: MIT
 #include <windows.h>
 #include "xntsrv-build.h"
+
+// The lowest-numbered icon is the program's own, in Explorer and the taskbar.
+1 ICON "xntsrv.ico"
 
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION XNTSRV_VERSION_MAJOR, XNTSRV_VERSION_MINOR, XNTSRV_VERSION_PATCH, XNTSRV_BUILD

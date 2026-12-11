@@ -1,6 +1,6 @@
-# XNTsrv
+# <img src="../docs/assets/icons/xntsrv-256.webp" width="40" height="40" alt=""> XNTsrv
 
-*Because WSLg is driving me frantic.*
+*A better, up-to-date alternative to WSLg, and an X server for Windows.*
 
 XNTsrv is a Windows X server, primarily meant as a graphical alternative to Microsoft's own WSLg. It gives you install-and-forget graphics and sound for WSL that are as native as WSL itself: Linux programs reach it over the internal Hyper-V socket, the way Microsoft intended, not over the network. That removes the usual worries about networking, firewalls, and VPN kill switches.
 

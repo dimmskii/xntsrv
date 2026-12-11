@@ -20,6 +20,12 @@ NAME = "XNTsrv"
 EXE = "xntsrv-server"
 URL = "https://github.com/dimmskii/xntsrv"
 
+# Files replaced whole: (XNTsrv's file, the upstream file it takes the place of).
+# The server's icon (window, taskbar, notification area) becomes XNTsrv's.
+COPIES = [
+    ("xntsrv/xntsrv.ico", "xorg-server/hw/xwin/X.ico"),
+]
+
 # (file, [(old, new, expected number of occurrences), ...])
 RULES = [
     # The executable and its import library, and everything that links to them.
@@ -125,6 +131,13 @@ def main():
 
         results.append((full, text))
 
+    copies = []
+    for source, target in COPIES:
+        if not os.path.isfile(os.path.join(root, source)) or not os.path.isfile(os.path.join(root, target)):
+            problems.append(f"{target}: cannot replace it with {source} (one of them is missing)")
+        else:
+            copies.append((os.path.join(root, source), os.path.join(root, target)))
+
     if problems:
         print("rebrand: the source tree does not match what this script expects:", file=sys.stderr)
         for problem in problems:
@@ -135,7 +148,11 @@ def main():
         for full, text in results:
             with open(full, "w", encoding="latin-1", newline="") as f:
                 f.write(text)
-    print(f"rebrand: {changed} replacement(s) in {len(RULES)} file(s){' (check only)' if check else ''}")
+        for source, target in copies:
+            with open(source, "rb") as f, open(target, "wb") as g:
+                g.write(f.read())
+    print(f"rebrand: {changed} replacement(s) in {len(RULES)} file(s), {len(copies)} file(s) replaced"
+          f"{' (check only)' if check else ''}")
     return 0
 
 
