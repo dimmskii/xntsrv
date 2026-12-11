@@ -167,7 +167,21 @@ foreach ($address in '127.0.0.1:0', 'localhost:0', '[::1]:0') {
         $cookie = Get-Item (Join-Path $env:LOCALAPPDATA 'XNTsrv\Xauthority') -ErrorAction SilentlyContinue
         Write-Output "  cookie file: $(if ($cookie) { "$($cookie.Length) bytes, written $($cookie.LastWriteTime.ToString('HH:mm:ss.fff'))" } else { 'missing' }); servers: $(@(Get-Process xntsrv-server -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Id) started $($_.StartTime.ToString('HH:mm:ss.fff'))" }) -join ', ')"
         Write-Output "  client got: $(($info -split "`r?`n" | Select-Object -First 3) -join ' / ')"
+        # What let it in: the server's own list of hosts it admits without a
+        # cookie (asked with the cookie), X0.hosts beside it, and its log.
+        $real = Join-Path $env:LOCALAPPDATA 'XNTsrv\Xauthority'
+        $hosts = & { $env:XAUTHORITY = $real; $env:DISPLAY = '127.0.0.1:0'; & "$dir\xhost.exe" 2>&1 } | Out-String
+        Write-Output "  xhost: $(($hosts.Trim() -split "`r?`n") -join ' / ')"
+        Write-Output "  X0.hosts beside the server: $(if (Test-Path "$dir\X0.hosts") { (Get-Content "$dir\X0.hosts") -join ', ' } else { 'none' })"
+        $log = Join-Path $env:TEMP 'XNTsrv.0.log'
+        if (Test-Path $log) { Write-Output '  server log, last lines:'; Get-Content $log -Tail 12 | ForEach-Object { "    $_" } }
     }
+}
+# What the server made of its cookie file each time it loaded it (a line our
+# build adds to its log), whether or not the checks above passed.
+$serverLog = Join-Path $env:TEMP 'XNTsrv.0.log'
+if (Test-Path $serverLog) {
+    Select-String -Path $serverLog -Pattern 'Authorization file|authorization file' | ForEach-Object { "server log: $($_.Line)" }
 }
 # The server's own window manager and clipboard connect to it as clients.  If
 # they were refused it would give up after about 25 seconds, so see it outlive that.

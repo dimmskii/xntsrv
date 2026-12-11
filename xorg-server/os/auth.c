@@ -200,6 +200,13 @@ CheckAuthorization(unsigned int name_length,
         }
         else if (loadauth == 0 || !loaded)
             EnableLocalAccess();
+        /* XNTsrv: say what each load found and did, since local access on
+         * means this computer's clients need no cookie. */
+        LogMessageVerb(X_INFO, 0, "Authorization file \"%s\": load result %d (entries, or -1 if it could not be opened); %s\n",
+                       authorization_file ? authorization_file : "(none)", loadauth,
+                       loadauth > 0 ? "local access off"
+                       : (loadauth == 0 || !loaded) ? "LOCAL ACCESS ON: clients on this computer need no cookie"
+                       : "local access unchanged");
     }
     if (name_length) {
         for (i = 0; i < NUM_AUTHORIZATION; i++) {
