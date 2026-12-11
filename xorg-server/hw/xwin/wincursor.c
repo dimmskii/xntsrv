@@ -496,6 +496,13 @@ winSetCursor(DeviceIntPtr pDev, ScreenPtr pScreen, CursorPtr pCursor, int x,
         if (pScreenPriv->cursor.visible) {
             if (!bInhibit && g_fSoftwareCursor)
                 ShowCursor(FALSE);
+            /* XNTsrv: hide the Windows pointer without -swcursor as well.
+             * X hides a pointer with an empty cursor (SDL does, while a game
+             * reads the mouse's own movement), which reaches us as none;
+             * Windows went on showing the previous cursor. WM_SETCURSOR keeps
+             * it hidden (winwndproc.c, winmultiwindowwndproc.c). */
+            if (!bInhibit && !g_fSoftwareCursor)
+                SetCursor(NULL);
             pScreenPriv->cursor.visible = FALSE;
         }
     }

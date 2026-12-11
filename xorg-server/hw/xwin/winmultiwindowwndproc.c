@@ -1264,7 +1264,9 @@ winTopLevelWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
     case WM_SETCURSOR:
         if (LOWORD(lParam) == HTCLIENT) {
             if (!g_fSoftwareCursor)
-                SetCursor(s_pScreenPriv->cursor.handle);
+                /* XNTsrv: none while X shows no cursor (wincursor.c) */
+                SetCursor(s_pScreenPriv->cursor.visible
+                          ? s_pScreenPriv->cursor.handle : NULL);
             return TRUE;
         }
         break;
