@@ -40,7 +40,7 @@
  * that X clients are still served during a flood of them. */
 #define WIN_MESSAGES_PER_WAKEUP 64
 
-/* Set when messages were left in the queue; see winBlockHandler. */
+/* XNTsrv: set when messages were left in the queue; see winBlockHandler. */
 Bool g_fWinMessagesLeft = FALSE;
 
 /* See Porting Layer Definition - p. 7 */
@@ -48,7 +48,7 @@ void
 winWakeupHandler(ScreenPtr pScreen, int iResult)
 {
     MSG msg;
-    int n;
+    int n;                      /* XNTsrv */
 
     /* XNTsrv: handle every message waiting, not one per pass.  With one per
      * pass, a key press (WM_KEYDOWN, WM_CHAR, WM_KEYUP) needed three passes
@@ -65,5 +65,5 @@ winWakeupHandler(ScreenPtr pScreen, int iResult)
             DispatchMessage(&msg);
         }
     }
-    g_fWinMessagesLeft = n == WIN_MESSAGES_PER_WAKEUP;
+    g_fWinMessagesLeft = n == WIN_MESSAGES_PER_WAKEUP;  /* XNTsrv */
 }

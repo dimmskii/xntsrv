@@ -16,6 +16,29 @@
 
 Branches: `master` is XNTsrv; `upstream` is an untouched mirror of VcXsrv `master`, updated automatically. Changes to upstream files are kept to a minimum so that merging stays painless.
 
+## Changes to upstream code
+
+Upstream files (anything outside `xntsrv/` and `docs/`) are edited in place, not through `.patch` files. XNTsrv is a git fork of VcXsrv, and VcXsrv itself keeps its X server sources edited in its tree. Merging `upstream` carries our edits along, and a clash with an upstream change shows up as a merge conflict, at the point where a patch would stop applying. `.patch` files are only for sources fetched at build time, such as PulseAudio (`xntsrv/audio/patches/`). There, the patches are the only record of our changes.
+
+Every edit is marked, in the file's own comment style: `/* ... */` in the X server's C, `//` in C++, `#` in scripts and requirement files.
+
+- **`XNTsrv:` comment**: says what was changed and why. Placed on its own line, it marks the one statement, declaration or definition after it. A whole `if` or loop counts as one statement, even when only its first line is ours.
+- **Trailing `/* XNTsrv */`**: marks just its own line.
+- **`BEGIN XNTsrv` … `END XNTsrv`**: wrap anything larger, each on a line of its own. The reason may follow on the first line (`/* BEGIN XNTsrv: raw mouse movement */`) or come in an `XNTsrv:` comment inside.
+- **Removed code**: leave an `XNTsrv:` comment where it was, saying what upstream did there.
+- **`XNT_` conditionals**: code inside an `#if`/`#ifdef` on a macro of ours is ours.
+
+Fixes taken from an upstream project (security fixes from xorg-server, say) are not marked; they keep that project's commit message. Neither is a vendored library replaced by an upstream release (OpenSSL 3.5): its commit names the version.
+
+To list our edits:
+
+```
+git log --no-merges $(git merge-base upstream master)..master -- xorg-server mesalib
+git grep -n -e "XNTsrv:" -e "BEGIN XNTsrv" -e "XNTsrv \*/" -- xorg-server mesalib
+```
+
+`git format-patch` over the same range turns them into patches, for example to offer one upstream.
+
 ## Building
 
 - **The Windows programs** build with CMake. The services link OpenSSL 3.5 statically, so build that first, from `openssl/`:

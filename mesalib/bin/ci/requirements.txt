@@ -4,6 +4,7 @@
 PyYAML==6.*
 colorama==0.4.*
 filecache==0.81
+# XNTsrv: 3.* before; filelock 4.3.0 fixes advisories Dependabot reported
 filelock==4.*
 fire==0.5.0
 flake8==7.*
