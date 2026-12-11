@@ -1949,12 +1949,22 @@ winInitMultiWindowWM(WMInfoPtr pWMInfo, WMProcArgPtr pProcArg)
                 xcb_window_t check = xcb_generate_id(pWMInfo->conn);
                 uint32_t override = 1;
 
-                xcb_create_window(pWMInfo->conn, XCB_COPY_FROM_PARENT, check, root,
-                                  -100, -100, 1, 1, 0, XCB_WINDOW_CLASS_INPUT_ONLY,
-                                  XCB_COPY_FROM_PARENT, XCB_CW_OVERRIDE_REDIRECT, &override);
-                xcb_ewmh_set_supporting_wm_check(&pWMInfo->ewmh, root, check);
-                xcb_ewmh_set_supporting_wm_check(&pWMInfo->ewmh, check, check);
-                xcb_ewmh_set_wm_name(&pWMInfo->ewmh, check, strlen("XNTsrv"), "XNTsrv");
+                /* Only what our libxcb.def exports: the _checked request,
+                 * and the properties set directly */
+                xcb_void_cookie_t cookie =
+                    xcb_create_window_checked(pWMInfo->conn, XCB_COPY_FROM_PARENT, check, root,
+                                              -100, -100, 1, 1, 0, XCB_WINDOW_CLASS_INPUT_ONLY,
+                                              XCB_COPY_FROM_PARENT, XCB_CW_OVERRIDE_REDIRECT, &override);
+                xcb_discard_reply(pWMInfo->conn, cookie.sequence);
+                xcb_change_property(pWMInfo->conn, XCB_PROP_MODE_REPLACE, root,
+                                    pWMInfo->ewmh._NET_SUPPORTING_WM_CHECK,
+                                    XCB_ATOM_WINDOW, 32, 1, &check);
+                xcb_change_property(pWMInfo->conn, XCB_PROP_MODE_REPLACE, check,
+                                    pWMInfo->ewmh._NET_SUPPORTING_WM_CHECK,
+                                    XCB_ATOM_WINDOW, 32, 1, &check);
+                xcb_change_property(pWMInfo->conn, XCB_PROP_MODE_REPLACE, check,
+                                    pWMInfo->atmNetWmName, pWMInfo->atmUtf8String,
+                                    8, strlen("XNTsrv"), "XNTsrv");
             }
             /* END XNTsrv */
         }
