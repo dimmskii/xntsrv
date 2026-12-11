@@ -1939,6 +1939,24 @@ winInitMultiWindowWM(WMInfoPtr pWMInfo, WMProcArgPtr pProcArg)
 
             xcb_ewmh_set_supported(&pWMInfo->ewmh, pProcArg->dwScreen,
                                    ARRAY_SIZE(supported), supported);
+
+            /* BEGIN XNTsrv: the window that shows an EWMH window manager is
+             * running, as _NET_SUPPORTED claimed and no window did. GTK (so
+             * Firefox) and Qt look for it, and without it use none of
+             * _NET_SUPPORTED: Firefox never asked for fullscreen. */
+            {
+                xcb_window_t root = pWMInfo->ewmh.screens[pProcArg->dwScreen]->root;
+                xcb_window_t check = xcb_generate_id(pWMInfo->conn);
+                uint32_t override = 1;
+
+                xcb_create_window(pWMInfo->conn, XCB_COPY_FROM_PARENT, check, root,
+                                  -100, -100, 1, 1, 0, XCB_WINDOW_CLASS_INPUT_ONLY,
+                                  XCB_COPY_FROM_PARENT, XCB_CW_OVERRIDE_REDIRECT, &override);
+                xcb_ewmh_set_supporting_wm_check(&pWMInfo->ewmh, root, check);
+                xcb_ewmh_set_supporting_wm_check(&pWMInfo->ewmh, check, check);
+                xcb_ewmh_set_wm_name(&pWMInfo->ewmh, check, strlen("XNTsrv"), "XNTsrv");
+            }
+            /* END XNTsrv */
         }
         else {
             ErrorF("winInitMultiWindowWM - xcb_ewmh_init_atoms() failed\n");
