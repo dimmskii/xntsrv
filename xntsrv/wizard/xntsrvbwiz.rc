@@ -89,7 +89,9 @@ IDD_SUMMARY DIALOGEX 0, 0, 317, 143
 STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
 FONT 9, "Segoe UI", 400, 0, 1
 BEGIN
-    LTEXT "", IDC_SUMMARY_TEXT, 0, 0, 317, 143
+    // Headings, bulleted lines and warnings, drawn by the wizard.
+    LISTBOX IDC_SUMMARY_LIST, 0, 0, 317, 122, LBS_OWNERDRAWVARIABLE | LBS_NOSEL | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | NOT WS_BORDER
+    LTEXT "Click Apply to apply these settings. Windows asks for an administrator's permission.", -1, 0, 128, 317, 10
 END
 
 IDD_APPLY DIALOGEX 0, 0, 317, 143
@@ -109,28 +111,34 @@ BEGIN
     IDS_HEAD_WSL "WSL"
     IDS_HEAD_TCP "TCP, for other Linux machines"
     IDS_HEAD_SUMMARY "Ready to apply"
-    IDS_ON "on"
-    IDS_OFF "off"
-    IDS_SUM_SESSION "Start XNTsrv when a user logs in: %s"
-    IDS_SUM_WSL "WSL route: %s"
-    IDS_SUM_TCP "TCP route: %s"
-    IDS_SUM_SOUND "with sound"
-    IDS_SUM_NOSOUND "without sound"
     IDS_ENC2 "encrypted only"
     IDS_ENC1 "encrypted or unencrypted"
     IDS_ENC0 "unencrypted only"
-    IDS_SUM_APPLY "Click Apply to apply these settings. Windows asks for an administrator's permission."
     IDS_DONE "Done. Open a new WSL terminal and run a graphical program, xeyes for example."
     IDS_DONE_TCP "For other Linux machines: install the bridge on each, and copy your user-key, Xauthority and pulse-cookie files from %LOCALAPPDATA%\\XNTsrv to its /etc/xntsrv."
     IDS_CANCELLED "Nothing was changed: Windows did not get an administrator's permission."
     IDS_FAILED "Applying the settings failed (xntsrv-register exit code %u). Run this from an administrator prompt to see why:\r\n    %s"
     IDS_NO_REGISTER "xntsrv-register.exe is missing from the XNTsrv folder (%s). Repair XNTsrv by running its installer again."
     IDS_DOCS_LANGUAGE "en-US"
-    IDS_NOTHING "nothing enabled: Linux programs cannot reach XNTsrv"
+    IDS_NOTHING "No route is on: Linux programs cannot reach XNTsrv."
+    IDS_SH_SESSION "Starting XNTsrv"
+    IDS_SH_WSL "WSL route"
+    IDS_SH_TCP "TCP route"
+    IDS_SB_SESSION_ON "Starts for every Windows user when they log in"
+    IDS_SB_SESSION_OFF "Does not start by itself: start it from the Start menu (XNTsrv (Headless Start))"
+    IDS_SB_OFF "Off"
+    IDS_SB_ON_WSL "On: WSL distributions reach XNTsrv over the Hyper-V socket"
+    IDS_SB_ON_TCP "On: other Linux machines reach XNTsrv over the local network"
+    IDS_SB_SOUND_ON "Sound: on"
+    IDS_SB_SOUND_OFF "Sound: off"
+    IDS_SB_ENCRYPTION "Encryption: %s"
+    IDS_SB_BRIDGE "Bridge: installed or updated now in %s"
+    IDS_SB_BRIDGE_LATER "Bridge: not installed now"
+    IDS_SB_BRIDGE_NONE "Bridge: no distribution ticked"
+    IDS_SB_DEFAULT "XNTsrv's default distribution: %s"
+    IDS_SW_UNENCRYPTED "Unencrypted connections will be accepted on this route."
     IDS_HEAD_DISTROS "WSL distributions"
     IDS_HEAD_APPLY "Applying the settings"
-    IDS_SUM_BRIDGE "Install the bridge in: %s"
-    IDS_SUM_BRIDGE_NONE "no distribution, for now"
     IDS_APPLY_SERVICES "Setting up the services (an administrator's permission)..."
     IDS_APPLY_OK "done"
     IDS_APPLY_BRIDGE "Installing the bridge in %s..."
