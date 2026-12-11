@@ -47,6 +47,9 @@ BEGIN
     AUTORADIOBUTTON "Encrypted or &unencrypted (for bridges without the key)", IDC_WSL_ENC1, 8, 48, 300, 12
     AUTORADIOBUTTON "Unencrypted &only (for troubleshooting)", IDC_WSL_ENC0, 8, 62, 300, 12
     LTEXT "Each WSL distribution needs the bridge, which carries its programs' connections to XNTsrv and reads your key by itself. The next page installs it.", -1, 0, 86, 317, 20
+    // Shown (and centred) while a choice that accepts unencrypted is selected.
+    ICON "", IDC_WSL_WARNICON, 0, 126, 10, 10, SS_ICON | SS_REALSIZEIMAGE | NOT WS_VISIBLE
+    LTEXT "Unencrypted connections will be accepted on this route.", IDC_WSL_WARNTEXT, 14, 127, 300, 10, NOT WS_VISIBLE
 END
 
 IDD_DISTROS DIALOGEX 0, 0, 317, 143
@@ -58,10 +61,12 @@ BEGIN
     LTEXT "", IDC_DISTRO_NOTE, 0, 66, 317, 10
     LTEXT "XNTsrv's &default distribution:", -1, 0, 80, 110, 10
     COMBOBOX IDC_DISTRO_DEFAULT, 112, 78, 205, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    AUTORADIOBUTTON "&Install or update the bridge now", IDC_DISTRO_INSTALL, 0, 98, 200, 12, WS_GROUP
+    // The two radio buttons first, side by side in the tab order: a text
+    // control between them would start a group of its own (LTEXT is WS_GROUP).
+    AUTORADIOBUTTON "&Install or update the bridge now", IDC_DISTRO_INSTALL, 0, 98, 200, 12, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "N&ot now (run the install script in each distribution yourself)", IDC_DISTRO_LATER, 0, 128, 300, 12
     ICON "", IDC_DISTRO_NETICON, 12, 113, 10, 10, SS_ICON | SS_REALSIZEIMAGE
     LTEXT "Requires an internet connection: sound needs packages from the distribution's own sources.", -1, 26, 113, 291, 10
-    AUTORADIOBUTTON "&Not now (run the install script in each distribution yourself)", IDC_DISTRO_LATER, 0, 128, 300, 12
 END
 
 IDD_TCP DIALOGEX 0, 0, 317, 143
@@ -76,6 +81,8 @@ BEGIN
     LTEXT "Each other machine needs the bridge, and copies of your user-key, Xauthority and pulse-cookie files.", -1, 0, 84, 220, 20
     PUSHBUTTON "Open the &key folder", IDC_TCP_FOLDER, 226, 84, 91, 14
     CONTROL "<a>How to set up other Linux machines</a>", IDC_TCP_LINK, "SysLink", WS_TABSTOP, 0, 108, 317, 10
+    ICON "", IDC_TCP_WARNICON, 0, 126, 10, 10, SS_ICON | SS_REALSIZEIMAGE | NOT WS_VISIBLE
+    LTEXT "Unencrypted connections will be accepted on this route.", IDC_TCP_WARNTEXT, 14, 127, 300, 10, NOT WS_VISIBLE
 END
 
 IDD_SUMMARY DIALOGEX 0, 0, 317, 143

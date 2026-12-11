@@ -449,6 +449,76 @@ static wstring Summary(const Config &c)
     return s;
 }
 
+static void ReadDistributions(HWND page);
+
+/* ---- the encryption warning -------------------------------------------- */
+
+/* On the WSL and TCP pages, the stock warning icon and a line at the foot of
+ * the page, centred, while a choice that accepts unencrypted connections is
+ * selected.  (The Aero wizard's bottom strip, with Next and Cancel, is one
+ * DirectUI surface of its own; nothing can be placed in it.) */
+static void PlaceWarning(HWND page, int iconId, int textId)
+{
+    HWND icon = GetDlgItem(page, iconId), text = GetDlgItem(page, textId);
+    SHSTOCKICONINFO info = {};
+    info.cbSize = sizeof info;
+    if (SUCCEEDED(SHGetStockIconInfo(SIID_WARNING, SHGSI_ICON | SHGSI_SMALLICON, &info)))
+        SendMessageW(icon, STM_SETICON, (WPARAM)info.hIcon, 0);
+    wchar_t line[256];
+    GetWindowTextW(text, line, ARRAYSIZE(line));
+    HDC dc = GetDC(text);
+    HGDIOBJ old = SelectObject(dc, (HFONT)SendMessageW(text, WM_GETFONT, 0, 0));
+    SIZE size = {};
+    GetTextExtentPoint32W(dc, line, lstrlenW(line), &size);
+    SelectObject(dc, old);
+    ReleaseDC(text, dc);
+    RECT pageRect, iconRect;
+    GetClientRect(page, &pageRect);
+    GetWindowRect(icon, &iconRect);
+    MapWindowPoints(NULL, page, (POINT *)&iconRect, 2);
+    int side = GetSystemMetrics(SM_CXSMICON), gap = side / 2, width = side + gap + size.cx;
+    int left = (pageRect.right - width) / 2, middle = (iconRect.top + iconRect.bottom) / 2;
+    SetWindowPos(icon, NULL, left, middle - side / 2, side, side, SWP_NOZORDER | SWP_NOACTIVATE);
+    SetWindowPos(text, NULL, left + side + gap, middle - size.cy / 2, size.cx + 2, size.cy, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+static void UpdateWarning(HWND page, int id)
+{
+    int first = id == IDD_WSL ? IDC_WSL_ENC2 : id == IDD_TCP ? IDC_TCP_ENC2 : 0;
+    if (!first)
+        return;
+    int show = GetEncryption(page, first) < 2 ? SW_SHOWNA : SW_HIDE;
+    ShowWindow(GetDlgItem(page, id == IDD_WSL ? IDC_WSL_WARNICON : IDC_TCP_WARNICON), show);
+    ShowWindow(GetDlgItem(page, id == IDD_WSL ? IDC_WSL_WARNTEXT : IDC_TCP_WARNTEXT), show);
+}
+
+/* Keep what a page says in g_config.  Called when Next or Back is pressed,
+ * which the wizard reports before the page loses activation, and again then. */
+static void SavePage(HWND page, int id)
+{
+    Config &c = g_config;
+    switch (id) {
+    case IDD_SESSION:
+        c.session = GetCheck(page, IDC_SESSION);
+        break;
+    case IDD_ROUTES:
+        c.wsl = GetCheck(page, IDC_ROUTE_WSL);
+        c.tcp = GetCheck(page, IDC_ROUTE_TCP);
+        break;
+    case IDD_WSL:
+        c.wslAudio = GetCheck(page, IDC_WSL_AUDIO);
+        c.wslEncryption = GetEncryption(page, IDC_WSL_ENC2);
+        break;
+    case IDD_DISTROS:
+        ReadDistributions(page);
+        break;
+    case IDD_TCP:
+        c.tcpAudio = GetCheck(page, IDC_TCP_AUDIO);
+        c.tcpEncryption = GetEncryption(page, IDC_TCP_ENC2);
+        break;
+    }
+}
+
 static void OpenUrl(HWND owner, const wstring &url) { ShellExecuteW(owner, L"open", url.c_str(), NULL, NULL, SW_SHOWNORMAL); }
 
 /* The distributions page's list: name, WSL version, and whether it is the
@@ -530,11 +600,21 @@ static INT_PTR CALLBACK PageProc(HWND page, UINT msg, WPARAM wParam, LPARAM lPar
             }
             SetStockIcon(page, IDC_DISTRO_NETICON, SIID_INTERNET);
         }
+        if (id == IDD_WSL)
+            PlaceWarning(page, IDC_WSL_WARNICON, IDC_WSL_WARNTEXT);
+        if (id == IDD_TCP)
+            PlaceWarning(page, IDC_TCP_WARNICON, IDC_TCP_WARNTEXT);
         return TRUE;
     }
     int id = (int)GetWindowLongPtrW(page, GWLP_USERDATA);
     Config &c = g_config;
 
+    if (msg == WM_COMMAND && HIWORD(wParam) == BN_CLICKED &&
+        ((LOWORD(wParam) >= IDC_WSL_ENC2 && LOWORD(wParam) <= IDC_WSL_ENC0) ||
+         (LOWORD(wParam) >= IDC_TCP_ENC2 && LOWORD(wParam) <= IDC_TCP_ENC0))) {
+        UpdateWarning(page, id);
+        return TRUE;
+    }
     if (msg == WM_COMMAND && LOWORD(wParam) == IDC_TCP_FOLDER) {
         PWSTR base = NULL;
         if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, NULL, &base))) {
@@ -606,6 +686,7 @@ static INT_PTR CALLBACK PageProc(HWND page, UINT msg, WPARAM wParam, LPARAM lPar
             return TRUE;
         }
         PropSheet_SetWizButtons(sheet, id == IDD_INTRO ? PSWIZB_NEXT : (PSWIZB_BACK | PSWIZB_NEXT));
+        UpdateWarning(page, id);
         if (id == IDD_SUMMARY) {
             wstring apply = Text(IDS_APPLY_BUTTON);
             XNT_SET_NEXT_TEXT(sheet, apply.c_str());
@@ -614,36 +695,19 @@ static INT_PTR CALLBACK PageProc(HWND page, UINT msg, WPARAM wParam, LPARAM lPar
 
     case PSN_KILLACTIVE:
         /* Keep what the page says, whichever way the user leaves it. */
-        switch (id) {
-        case IDD_SESSION:
-            c.session = GetCheck(page, IDC_SESSION);
-            break;
-        case IDD_ROUTES:
-            c.wsl = GetCheck(page, IDC_ROUTE_WSL);
-            c.tcp = GetCheck(page, IDC_ROUTE_TCP);
-            break;
-        case IDD_WSL:
-            c.wslAudio = GetCheck(page, IDC_WSL_AUDIO);
-            c.wslEncryption = GetEncryption(page, IDC_WSL_ENC2);
-            break;
-        case IDD_DISTROS:
-            ReadDistributions(page);
-            break;
-        case IDD_TCP:
-            c.tcpAudio = GetCheck(page, IDC_TCP_AUDIO);
-            c.tcpEncryption = GetEncryption(page, IDC_TCP_ENC2);
-            break;
-        case IDD_SUMMARY: {
+        SavePage(page, id);
+        if (id == IDD_SUMMARY) {
             wstring next = Text(IDS_NEXT_BUTTON);
             XNT_SET_NEXT_TEXT(sheet, next.c_str());
-            break;
-        }
         }
         SetWindowLongPtrW(page, DWLP_MSGRESULT, FALSE);
         return TRUE;
 
     case PSN_WIZNEXT:
-        /* PSN_KILLACTIVE comes first, so the settings are current. */
+        /* The wizard asks where Next goes before the page loses activation,
+         * so save the page first: deciding on what it said before the click
+         * went one run behind. */
+        SavePage(page, id);
         if (id == IDD_ROUTES)
             return GoTo(page, NextAfterRoutes(c));
         if (id == IDD_DISTROS)
@@ -651,6 +715,7 @@ static INT_PTR CALLBACK PageProc(HWND page, UINT msg, WPARAM wParam, LPARAM lPar
         return FALSE;
 
     case PSN_WIZBACK:
+        SavePage(page, id);
         if (id == IDD_SUMMARY)
             return GoTo(page, c.tcp ? IDD_TCP : c.wsl ? IDD_DISTROS : IDD_ROUTES);
         if (id == IDD_TCP)

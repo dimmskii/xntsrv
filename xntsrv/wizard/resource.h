@@ -22,12 +22,16 @@
 #define IDC_WSL_ENC2 1031 /* the three radio buttons, in this order */
 #define IDC_WSL_ENC1 1032
 #define IDC_WSL_ENC0 1033
+#define IDC_WSL_WARNICON 1034 /* the warning while unencrypted is accepted */
+#define IDC_WSL_WARNTEXT 1035
 #define IDC_TCP_AUDIO 1040
 #define IDC_TCP_ENC2 1041
 #define IDC_TCP_ENC1 1042
 #define IDC_TCP_ENC0 1043
 #define IDC_TCP_FOLDER 1044
 #define IDC_TCP_LINK 1045
+#define IDC_TCP_WARNICON 1046
+#define IDC_TCP_WARNTEXT 1047
 #define IDC_SUMMARY_TEXT 1050
 #define IDC_DISTRO_LIST 1060
 #define IDC_DISTRO_DEFAULT 1061
