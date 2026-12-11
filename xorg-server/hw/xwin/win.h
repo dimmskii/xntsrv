@@ -530,7 +530,6 @@ extern int g_copyROP[];
 extern int g_patternROP[];
 extern const char *g_pszQueryHost;
 extern DeviceIntPtr g_pwinPointer;
-extern DeviceIntPtr g_pwinRawPointer;
 extern DeviceIntPtr g_pwinKeyboard;
 
 /*
@@ -793,9 +792,6 @@ winMouseButtonsHandle(ScreenPtr pScreen,
 
 void
  winEnqueueMotion(int x, int y);
-
-int
- winRawMouseProc(DeviceIntPtr pDevice, int iState);
 
 void
  winMouseRawInput(WPARAM wParam, LPARAM lParam);

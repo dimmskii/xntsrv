@@ -47,9 +47,13 @@
 #include "exevents.h"           /* for button/axes labels */
 #include "xserver-properties.h"
 #include "inpututils.h"
+#include "eventstr.h"            /* for raw motion events */
+#include "mi/mi_priv.h"         /* mieqEnqueue */
 
 /* Peek the internal button mapping */
 static CARD8 const *g_winMouseButtonMap = NULL;
+
+static void winMouseRegisterRawInput(Bool fOn);
 
 /*
  * See Porting Layer Definition - p. 18
@@ -126,12 +130,15 @@ winMouseProc(DeviceIntPtr pDeviceInt, int iState)
 
     case DEVICE_ON:
         pDevice->on = TRUE;
+        winMouseRegisterRawInput(TRUE);
         break;
 
     case DEVICE_CLOSE:
         g_winMouseButtonMap = NULL;
 
     case DEVICE_OFF:
+        winMouseRegisterRawInput(FALSE);
+        winMouseSetClip(FALSE);
         pDevice->on = FALSE;
         break;
     }
@@ -341,8 +348,8 @@ winEnqueueMotion(int x, int y)
     /*
      * No raw event: these are positions, while raw motion (XInput2's
      * RawMotion, which SDL's relative mouse mode reads) is taken as
-     * movement. Raw motion comes from Windows' Raw Input instead, through
-     * g_pwinRawPointer (winMouseRawInput).
+     * movement. Raw motion comes from Windows' Raw Input instead
+     * (winMouseRawInput).
      */
     QueuePointerEvents(g_pwinPointer, MotionNotify, 0,
                        POINTER_ABSOLUTE | POINTER_SCREEN | POINTER_NORAW,
@@ -351,59 +358,28 @@ winEnqueueMotion(int x, int y)
 }
 
 /*
- * The raw pointer: a second pointer device that carries only raw motion
- * events, with the mouse's own movement as Windows' Raw Input reports it
- * (unaccelerated, and not stopped by the edge of the screen), as
- * Xwayland's relative pointer does. It never moves the X pointer; the
- * Windows pointer device does that.
+ * Raw Input: the mouse's own movement (unaccelerated, and not stopped by
+ * the edge of the screen), for XInput2's raw motion events. No window and
+ * no RIDEV_INPUTSINK, so WM_INPUT goes to the window with the keyboard
+ * focus: only while an X window has it.
  */
-
-int
-winRawMouseProc(DeviceIntPtr pDevice, int iState)
+static void
+winMouseRegisterRawInput(Bool fOn)
 {
-    CARD8 map[4] = { 0, 1, 2, 3 };
-    Atom btn_labels[3];
-    Atom axes_labels[2];
+    static Bool s_fRegistered = FALSE;
     RAWINPUTDEVICE rid = {
         .usUsagePage = 0x01,    /* generic desktop */
         .usUsage = 0x02,        /* mouse */
+        .dwFlags = fOn ? 0 : RIDEV_REMOVE,
     };
 
-    switch (iState) {
-    case DEVICE_INIT:
-        btn_labels[0] = XIGetKnownProperty(BTN_LABEL_PROP_BTN_LEFT);
-        btn_labels[1] = XIGetKnownProperty(BTN_LABEL_PROP_BTN_MIDDLE);
-        btn_labels[2] = XIGetKnownProperty(BTN_LABEL_PROP_BTN_RIGHT);
-        axes_labels[0] = XIGetKnownProperty(AXIS_LABEL_PROP_REL_X);
-        axes_labels[1] = XIGetKnownProperty(AXIS_LABEL_PROP_REL_Y);
-
-        /* Buttons are never sent, but a pointer without any confuses some
-           clients (XGetPointerMapping) */
-        InitPointerDeviceStruct(&pDevice->public, map, 3, btn_labels,
-                                (PtrCtrlProcPtr) NoopDDA,
-                                GetMotionHistorySize(), 2, axes_labels);
-        break;
-
-    case DEVICE_ON:
-        /* No window and no RIDEV_INPUTSINK: WM_INPUT goes to the window
-           with the keyboard focus, so only while an X window has it */
-        if (!RegisterRawInputDevices(&rid, 1, sizeof(rid)))
-            ErrorF("winRawMouseProc - RegisterRawInputDevices failed: "
-                   "%u\n", (unsigned) GetLastError());
-        pDevice->public.on = TRUE;
-        break;
-
-    case DEVICE_CLOSE:
-    case DEVICE_OFF:
-        if (pDevice->public.on) {
-            rid.dwFlags = RIDEV_REMOVE;
-            RegisterRawInputDevices(&rid, 1, sizeof(rid));
-        }
-        winMouseSetClip(FALSE);
-        pDevice->public.on = FALSE;
-        break;
-    }
-    return Success;
+    if (fOn == s_fRegistered)
+        return;
+    if (RegisterRawInputDevices(&rid, 1, sizeof(rid)))
+        s_fRegistered = fOn;
+    else
+        ErrorF("winMouseRegisterRawInput - RegisterRawInputDevices failed: "
+               "%u\n", (unsigned) GetLastError());
 }
 
 /*
@@ -417,9 +393,10 @@ winMouseRawInput(WPARAM wParam, LPARAM lParam)
     RAWINPUT ri;
     UINT cb = sizeof(ri);
     LONG dx, dy;
-    ValuatorMask mask;
+    InternalEvent ev;
+    RawDeviceEvent *raw;
 
-    if (g_pwinRawPointer == NULL || !g_pwinRawPointer->public.on
+    if (g_pwinPointer == NULL || !g_pwinPointer->enabled
         || GET_RAWINPUT_CODE_WPARAM(wParam) != RIM_INPUT)
         return;
 
@@ -450,11 +427,25 @@ winMouseRawInput(WPARAM wParam, LPARAM lParam)
     if (dx == 0 && dy == 0)
         return;
 
-    valuator_mask_zero(&mask);
-    valuator_mask_set(&mask, 0, dx);
-    valuator_mask_set(&mask, 1, dy);
-    QueuePointerEvents(g_pwinRawPointer, MotionNotify, 0,
-                       POINTER_RELATIVE | POINTER_RAWONLY, &mask);
+    /*
+     * A raw motion event alone, built as GetPointerEvents builds one
+     * (init_raw), since GetPointerEvents would move the X pointer as well
+     * even with POINTER_RAWONLY. The X pointer follows the Windows pointer
+     * (winEnqueueMotion).
+     */
+    memset(&ev, 0, sizeof(ev));
+    raw = &ev.raw_event;
+    raw->header = ET_Internal;
+    raw->type = ET_RawMotion;
+    raw->length = sizeof(RawDeviceEvent);
+    raw->time = GetTimeInMillis();
+    raw->deviceid = g_pwinPointer->id;
+    raw->sourceid = g_pwinPointer->id;
+    SetBit(raw->valuators.mask, 0);
+    SetBit(raw->valuators.mask, 1);
+    raw->valuators.data[0] = raw->valuators.data_raw[0] = dx;
+    raw->valuators.data[1] = raw->valuators.data_raw[1] = dy;
+    mieqEnqueue(g_pwinPointer, &ev);
 }
 
 /*
