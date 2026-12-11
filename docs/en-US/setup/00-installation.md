@@ -2,7 +2,7 @@
 
 You need Windows 10 or 11 (64-bit) with WSL 2. Linux machines other than WSL (VMware guests, for one) are covered in [Other Linux machines](02-setup-tcp.md) once Windows is set up.
 
-1. **Download the installer**, `xntsrv-<version>-setup.exe`, from the [latest release](https://github.com/dimmskii/xntsrv/releases/latest). Each release also lists `SHA256SUMS` and carries a GitHub build attestation, which shows the installer was built by this repository's release workflow from the tagged source: `gh attestation verify xntsrv-<version>-setup.exe --repo dimmskii/xntsrv`.
+1. **Download the installer**, `xntsrv-<version>-setup.exe`, from the [Releases page](https://github.com/dimmskii/xntsrv/releases) (the newest release, or a beta to try it early). Each release also lists `SHA256SUMS` and carries a GitHub build attestation, which shows the installer was built by this repository's release workflow from the tagged source: `gh attestation verify xntsrv-<version>-setup.exe --repo dimmskii/xntsrv`.
 
    Before the first release, test installers come from CI: open the [latest successful builds](https://github.com/dimmskii/xntsrv/actions/workflows/windows.yml?query=branch%3Amaster+is%3Asuccess), pick the newest run, and download its `xntsrv-setup` artifact (you have to be signed in to GitHub), then unzip it.
 
