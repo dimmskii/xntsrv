@@ -2,6 +2,21 @@ name: windows
 
 on:
   workflow_dispatch:
+  # From the release workflow, which has just built the server and audio
+  # packages in the same run: take those, and nothing else.
+  workflow_call:
+    inputs:
+      release:
+        type: boolean
+        default: false
+      # The release's build number (9100-9899) and installer file name, from
+      # its tag; otherwise this computes a development build number.
+      build:
+        type: string
+        default: ''
+      setup-name:
+        type: string
+        default: ''
   push:
     branches: [master]
     paths: ['xntsrv/**', 'openssl/**', '.github/workflows/windows.yml']
@@ -92,8 +107,39 @@ jobs:
           path: ${{ runner.temp }}/openssl-msvc
           key: ${{ steps.openssl.outputs.cache-primary-key }}
 
+      # The build number (see xntsrv/common/xntsrv-build.h.in): a release's
+      # from its tag, else 1000 + the commits since XNTsrv's first one
+      # (7ed16c2ef), counted by GitHub without cloning the whole history.
+      - name: Build number
+        id: build
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_BUILD: ${{ inputs.build }}
+          SETUP_NAME: ${{ inputs.setup-name }}
+        run: |
+          epoch=7ed16c2efd45b7db36022a098667ff750df79075
+          if [ -n "$RELEASE_BUILD" ]; then
+            number=$RELEASE_BUILD
+          else
+            ahead=$(gh api "repos/$GITHUB_REPOSITORY/compare/$epoch...$GITHUB_SHA" -q .ahead_by)
+            number=$((1000 + ahead))
+            if [ "$number" -gt 8999 ]; then echo "::error::development build numbers have run out (9000+ is for releases)"; exit 1; fi
+          fi
+          version=$(sed -n 's/^#define XNTSRV_VERSION L"\(.*\)"$/\1/p' xntsrv/common/xntsrv-common.h)
+          text=$(printf '%04d' "$number")
+          {
+            echo "number=$number"
+            echo "text=$text"
+            echo "commit=${GITHUB_SHA::9}"
+            echo "setup=${SETUP_NAME:-xntsrv-$version.$text-setup.exe}"
+          } >> "$GITHUB_OUTPUT"
+          echo "XNTsrv $version.$text (${GITHUB_SHA::9})"
+
       - name: Configure
-        run: cmake -S xntsrv -B build -A x64 "-DXNTSRV_OPENSSL=$env:RUNNER_TEMP\openssl-msvc"
+        run: >
+          cmake -S xntsrv -B build -A x64 "-DXNTSRV_OPENSSL=$env:RUNNER_TEMP\openssl-msvc"
+          -DXNTSRV_BUILD=${{ steps.build.outputs.number }} -DXNTSRV_COMMIT=${{ steps.build.outputs.commit }}
 
       - name: Build
         run: cmake --build build --config Release
@@ -115,15 +161,36 @@ jobs:
           name: bridge
           path: build/bridge
 
+      # A release takes the packages its own run built.
+      - if: inputs.release
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: server-package
+          path: build/server-package
+      - if: inputs.release
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: audio-package
+          path: build/audio-package
+
       # The X server is built by the slower server workflow; take its package
       # from that workflow's latest successful run on this branch, or else on
-      # master.  Without one, stage.ps1 falls back to the upstream release.
+      # master.  Without one, stage.ps1 falls back to the upstream release,
+      # except for a release, which fails instead.
       - name: Fetch the server package
         id: server
         env:
           GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ github.head_ref || github.ref_name }}
+          RELEASE: ${{ inputs.release && '1' || '' }}
         run: |
+          if ($env:RELEASE) {
+            $package = Get-ChildItem build/server-package/*.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+            if (-not $package) { Write-Output '::error::the release run built no server package'; exit 1 }
+            "package=$($package.FullName)" >> $env:GITHUB_OUTPUT
+            "commit=$env:GITHUB_SHA" >> $env:GITHUB_OUTPUT
+            exit 0
+          }
           $run = gh run list --repo $env:GITHUB_REPOSITORY --workflow server --branch $env:BRANCH --status success --limit 1 --json databaseId,headSha | ConvertFrom-Json
           if (-not $run -and $env:BRANCH -ne 'master') {
             $run = gh run list --repo $env:GITHUB_REPOSITORY --workflow server --branch master --status success --limit 1 --json databaseId,headSha | ConvertFrom-Json
@@ -148,7 +215,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ github.head_ref || github.ref_name }}
+          RELEASE: ${{ inputs.release && '1' || '' }}
         run: |
+          if ($env:RELEASE) {
+            $package = Get-Item build/audio-package/pulseaudio.zip -ErrorAction SilentlyContinue
+            if (-not $package) { Write-Output '::error::the release run built no audio package'; exit 1 }
+            "package=$($package.FullName)" >> $env:GITHUB_OUTPUT
+            "commit=$env:GITHUB_SHA" >> $env:GITHUB_OUTPUT
+            exit 0
+          }
           $run = gh run list --repo $env:GITHUB_REPOSITORY --workflow audio --branch $env:BRANCH --status success --limit 1 --json databaseId,headSha | ConvertFrom-Json
           if (-not $run -and $env:BRANCH -ne 'master') {
             $run = gh run list --repo $env:GITHUB_REPOSITORY --workflow audio --branch master --status success --limit 1 --json databaseId,headSha | ConvertFrom-Json
@@ -182,7 +257,7 @@ jobs:
           }
           $version = (Select-String -Path xntsrv/common/xntsrv-common.h -Pattern 'XNTSRV_VERSION L"([^"]+)"').Matches[0].Groups[1].Value
           $root = (Get-Location).Path
-          & $makensis "/DVERSION=$version" "/DSTAGE=$root\build\stage" "/DOUTFILE=$root\build\xntsrv-$version-setup.exe" xntsrv\installer\xntsrv.nsi
+          & $makensis "/DVERSION=$version" "/DBUILD=${{ steps.build.outputs.text }}" "/DSTAGE=$root\build\stage" "/DOUTFILE=$root\build\${{ steps.build.outputs.setup }}" xntsrv\installer\xntsrv.nsi
           if ($LASTEXITCODE -ne 0) { throw "makensis failed with exit code $LASTEXITCODE" }
 
       - name: Test installer

@@ -1,0 +1,33 @@
+// Version information for every XNTsrv program: the four-part version
+// (MAJOR.MINOR.PATCH.BUILD) that Windows shows in a file's properties.
+//
+// SPDX-License-Identifier: MIT
+#include <windows.h>
+#include "xntsrv-build.h"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION XNTSRV_VERSION_MAJOR, XNTSRV_VERSION_MINOR, XNTSRV_VERSION_PATCH, XNTSRV_BUILD
+PRODUCTVERSION XNTSRV_VERSION_MAJOR, XNTSRV_VERSION_MINOR, XNTSRV_VERSION_PATCH, XNTSRV_BUILD
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEFLAGS 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+FILESUBTYPE 0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "Dmitri Poterianski"
+            VALUE "FileDescription", "XNTsrv"
+            VALUE "FileVersion", XNTSRV_VERSION_TEXT "." XNTSRV_BUILD_TEXT
+            VALUE "ProductName", "XNTsrv"
+            VALUE "ProductVersion", XNTSRV_VERSION_TEXT "." XNTSRV_BUILD_TEXT " (" XNTSRV_COMMIT_TEXT ")"
+            VALUE "LegalCopyright", "MIT licence; see NOTICE.txt"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

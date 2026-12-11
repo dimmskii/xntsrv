@@ -381,7 +381,7 @@ int wmain(int argc, wchar_t **argv)
         } else if (arg.compare(0, 10, L"--display=") == 0 && arg.size() > 10) {
             display = (unsigned)_wtoi(arg.c_str() + 10);
         } else if (arg == L"-V" || arg == L"--version") {
-            Out(L"xntsrv-appearance " XNTSRV_VERSION);
+            Out(L"xntsrv-appearance " XNTSRV_FULL_VERSION);
             return 0;
         } else {
             xnt::ConsoleWrite(arg == L"-h" || arg == L"--help" ? STD_OUTPUT_HANDLE : STD_ERROR_HANDLE,

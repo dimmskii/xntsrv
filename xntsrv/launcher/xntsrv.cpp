@@ -224,7 +224,7 @@ static ParseResult Apply(const OptSpec &spec, const wstring &value, Options *o)
         Out(kHelp);
         return PARSE_EXIT_OK;
     } else if (name == L"version") {
-        Out(L"xntsrv " XNTSRV_VERSION L"\n");
+        Out(L"xntsrv " XNTSRV_FULL_VERSION L"\n");
         return PARSE_EXIT_OK;
     }
     return PARSE_OK;

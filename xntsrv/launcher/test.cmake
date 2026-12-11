@@ -72,7 +72,7 @@ expect(2 "unexpected argument 'stray'"              ${BASE} stray)
 expect(2 "invalid value for --mode"                 ${BASE} --mode=rootless)
 expect(2 "doesn't allow an argument"                ${BASE} --no-gl=1)
 expect(0 "^Usage: xntsrv "                          --help)
-expect(0 "^xntsrv [0-9]+\\.[0-9]+\\.[0-9]+\n$"      -V)
+expect(0 "^xntsrv [0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9][0-9][0-9][0-9] \\([0-9a-z]+\\)\n$" -V)
 
 if(failures GREATER 0)
   message(FATAL_ERROR "${failures} test(s) failed")

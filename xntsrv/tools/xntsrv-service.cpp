@@ -476,6 +476,18 @@ static DWORD WINAPI Connection(LPVOID param)
         closesocket(client);
         return 0;
     }
+    /* The WSL route carries sound unless its Audio value is 0 (the TCP route
+     * has no sound listeners unless its own Audio value is 1). */
+    if (&channel == &xnt::kAudioChannel && lstrcmpW(g_service->mode, L"wsl") == 0) {
+        DWORD audio = 1, size = sizeof audio;
+        if (RegGetValueW(HKEY_LOCAL_MACHINE, xnt::kWslKey, L"Audio", RRF_RT_REG_DWORD, NULL, &audio, &size) ==
+                ERROR_SUCCESS &&
+            audio == 0) {
+            Log(L"sound connection refused: WSL\\Audio is 0");
+            closesocket(client);
+            return 0;
+        }
+    }
     Encryption encryption = RouteEncryption();
     std::wstring setting = std::wstring(lstrcmpW(g_service->mode, L"wsl") == 0 ? L"WSL" : L"TCP") +
                            L"\\Encryption is " + EncryptionName(encryption);

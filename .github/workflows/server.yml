@@ -8,13 +8,17 @@ name: server
 # is, so that it carries the pull request's server.
 on:
   workflow_dispatch:
+  # The release workflow builds the server for the tagged commit.
+  workflow_call:
   push:
     branches: [master]
     paths:
       - '**'
       - '!xntsrv/**'
       - '!.github/**'
+      - '!docs/**'
       - '!TODO.md'
+      - '!CHANGELOG.md'
       - 'xntsrv/build/**'
       - '.github/workflows/server.yml'
   pull_request:
@@ -22,16 +26,19 @@ on:
       - '**'
       - '!xntsrv/**'
       - '!.github/**'
+      - '!docs/**'
       - '!TODO.md'
+      - '!CHANGELOG.md'
       - 'xntsrv/build/**'
       - '.github/workflows/server.yml'
 
 permissions:
   contents: read
 
-# A newer push to the same branch makes an older build pointless.
+# A newer push to the same branch makes an older build pointless.  The
+# workflow's name keeps a release run's build (named "release") apart.
 concurrency:
-  group: server-${{ github.head_ref || github.ref_name }}
+  group: server-${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
@@ -137,7 +144,8 @@ jobs:
   # server, since this one was not ready; build it again with this one.
   installer:
     needs: build
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    # Not when the release workflow calls this one (it sees the caller's event).
+    if: github.workflow == 'server' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     permissions:
       actions: write

@@ -1,0 +1,26 @@
+/*
+ * This build's number and commit, written by CMake from xntsrv-build.h.in
+ * (CMake options XNTSRV_BUILD and XNTSRV_COMMIT); included by
+ * xntsrv-common.h and version.rc.
+ *
+ * The version is MAJOR.MINOR.PATCH.BUILD, BUILD four digits:
+ *   0000        built outside CI
+ *   1000-8999   development builds: 1000 + the commits in the built commit's
+ *               history since XNTsrv's first one (7ed16c2ef)
+ *   9100-9499   betas (9100 beta 1, 9200 beta 2, ...; 9101 its first respin)
+ *   9500-9799   release candidates (9500 RC1, 9600 RC2, ...)
+ *   9800        the release; 9801-9899 respins of it
+ *   9900-9999   reserved
+ * Windows keeps each part in 16 bits, so BUILD cannot have five digits.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+#pragma once
+
+#define XNTSRV_VERSION_MAJOR @XNTSRV_VERSION_MAJOR@
+#define XNTSRV_VERSION_MINOR @XNTSRV_VERSION_MINOR@
+#define XNTSRV_VERSION_PATCH @XNTSRV_VERSION_PATCH@
+#define XNTSRV_BUILD @XNTSRV_BUILD_NUMBER@
+#define XNTSRV_VERSION_TEXT "@XNTSRV_VERSION_TEXT@"
+#define XNTSRV_BUILD_TEXT "@XNTSRV_BUILD_TEXT@"
+#define XNTSRV_COMMIT_TEXT "@XNTSRV_COMMIT@"
