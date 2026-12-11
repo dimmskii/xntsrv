@@ -177,6 +177,12 @@ foreach ($address in '127.0.0.1:0', 'localhost:0', '[::1]:0') {
         if (Test-Path $log) { Write-Output '  server log, last lines:'; Get-Content $log -Tail 12 | ForEach-Object { "    $_" } }
     }
 }
+# What the server made of its cookie file each time it loaded it (a line our
+# build adds to its log), whether or not the checks above passed.
+$serverLog = Join-Path $env:TEMP 'XNTsrv.0.log'
+if (Test-Path $serverLog) {
+    Select-String -Path $serverLog -Pattern 'Authorization file|authorization file' | ForEach-Object { "server log: $($_.Line)" }
+}
 # The server's own window manager and clipboard connect to it as clients.  If
 # they were refused it would give up after about 25 seconds, so see it outlive that.
 $started = (Get-Process xntsrv-server -ErrorAction SilentlyContinue | Select-Object -First 1).StartTime
