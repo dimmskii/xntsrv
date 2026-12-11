@@ -165,16 +165,23 @@ CheckAuthorization(unsigned int name_length,
     int i;
     struct stat buf;
     static time_t lastmod = 0;
+    static off_t lastsize = -1;
     static Bool loaded = FALSE;
 
     if (!authorization_file || stat(authorization_file, &buf)) {
         if (lastmod != 0) {
             lastmod = 0;
+            lastsize = -1;
             ShouldLoadAuth = TRUE;      /* stat lost, so force reload */
         }
     }
-    else if (buf.st_mtime > lastmod) {
+    /* XNTsrv: any change of time or size, not only a later time. Times are
+     * whole seconds, so a file replaced within the second it was last read
+     * (an empty cookie file read and then repaired, say) was never read
+     * again, and local access stayed on. */
+    else if (buf.st_mtime != lastmod || buf.st_size != lastsize) {
         lastmod = buf.st_mtime;
+        lastsize = buf.st_size;
         ShouldLoadAuth = TRUE;
     }
     if (ShouldLoadAuth) {
