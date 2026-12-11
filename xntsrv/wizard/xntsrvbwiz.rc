@@ -46,7 +46,22 @@ BEGIN
     AUTORADIOBUTTON "&Encrypted connections only (recommended)", IDC_WSL_ENC2, 8, 34, 300, 12, WS_GROUP
     AUTORADIOBUTTON "Encrypted or &unencrypted (for bridges without the key)", IDC_WSL_ENC1, 8, 48, 300, 12
     AUTORADIOBUTTON "Unencrypted &only (for troubleshooting)", IDC_WSL_ENC0, 8, 62, 300, 12
-    LTEXT "WSL distributions need the bridge: in each one, run the install script shown in the documentation. It reads your key by itself.", -1, 0, 86, 317, 20
+    LTEXT "Each WSL distribution needs the bridge, which carries its programs' connections to XNTsrv and reads your key by itself. The next page installs it.", -1, 0, 86, 317, 20
+END
+
+IDD_DISTROS DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+FONT 9, "Segoe UI", 400, 0, 1
+BEGIN
+    LTEXT "Install or update the bridge in these WSL distributions (WSL 2 only):", -1, 0, 0, 317, 10
+    CONTROL "", IDC_DISTRO_LIST, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP, 0, 12, 317, 52
+    LTEXT "", IDC_DISTRO_NOTE, 0, 66, 317, 10
+    LTEXT "XNTsrv's &default distribution:", -1, 0, 80, 110, 10
+    COMBOBOX IDC_DISTRO_DEFAULT, 112, 78, 205, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    AUTORADIOBUTTON "&Install or update the bridge now", IDC_DISTRO_INSTALL, 0, 98, 200, 12, WS_GROUP
+    ICON "", IDC_DISTRO_NETICON, 12, 113, 10, 10, SS_ICON | SS_REALSIZEIMAGE
+    LTEXT "Requires an internet connection: sound needs packages from the distribution's own sources.", -1, 26, 113, 291, 10
+    AUTORADIOBUTTON "&Not now (run the install script in each distribution yourself)", IDC_DISTRO_LATER, 0, 128, 300, 12
 END
 
 IDD_TCP DIALOGEX 0, 0, 317, 143
@@ -70,6 +85,14 @@ BEGIN
     LTEXT "", IDC_SUMMARY_TEXT, 0, 0, 317, 143
 END
 
+IDD_APPLY DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+FONT 9, "Segoe UI", 400, 0, 1
+BEGIN
+    CONTROL "", IDC_APPLY_PROGRESS, "msctls_progress32", PBS_MARQUEE, 0, 0, 317, 8
+    EDITTEXT IDC_APPLY_LOG, 0, 12, 317, 131, ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP
+END
+
 STRINGTABLE
 BEGIN
     IDS_TITLE "Bridge Service Setup Wizard"
@@ -89,12 +112,36 @@ BEGIN
     IDS_ENC2 "encrypted only"
     IDS_ENC1 "encrypted or unencrypted"
     IDS_ENC0 "unencrypted only"
-    IDS_SUM_APPLY "Click Finish to apply these settings. Windows asks for an administrator's permission."
-    IDS_DONE "The bridge services are set up."
-    IDS_DONE_TCP "\n\nFor other Linux machines: install the bridge on each, and copy your user-key, Xauthority and pulse-cookie files from %LOCALAPPDATA%\\XNTsrv to its /etc/xntsrv."
+    IDS_SUM_APPLY "Click Apply to apply these settings. Windows asks for an administrator's permission."
+    IDS_DONE "Done. Open a new WSL terminal and run a graphical program, xeyes for example."
+    IDS_DONE_TCP "For other Linux machines: install the bridge on each, and copy your user-key, Xauthority and pulse-cookie files from %LOCALAPPDATA%\\XNTsrv to its /etc/xntsrv."
     IDS_CANCELLED "Nothing was changed: Windows did not get an administrator's permission."
-    IDS_FAILED "Applying the settings failed (xntsrv-register exit code %u). Run this from an administrator prompt to see why:\n\n%s"
+    IDS_FAILED "Applying the settings failed (xntsrv-register exit code %u). Run this from an administrator prompt to see why:\r\n    %s"
     IDS_NO_REGISTER "xntsrv-register.exe is missing from the XNTsrv folder (%s). Repair XNTsrv by running its installer again."
     IDS_DOCS_LANGUAGE "en-US"
     IDS_NOTHING "nothing enabled: Linux programs cannot reach XNTsrv"
+    IDS_HEAD_DISTROS "WSL distributions"
+    IDS_HEAD_APPLY "Applying the settings"
+    IDS_SUM_BRIDGE "Install the bridge in: %s"
+    IDS_SUM_BRIDGE_NONE "no distribution, for now"
+    IDS_APPLY_SERVICES "Setting up the services (an administrator's permission)..."
+    IDS_APPLY_OK "done"
+    IDS_APPLY_BRIDGE "Installing the bridge in %s..."
+    IDS_APPLY_BRIDGE_FAILED "failed: %s"
+    IDS_PROBLEM_NETWORK "the distribution could not download its packages: check its network and DNS settings, then run this wizard again"
+    IDS_PROBLEM_WSL1 "it is a WSL 1 distribution; convert it with wsl --set-version <name> 2"
+    IDS_PROBLEM_WSLG "WSLg is on; add guiApplications=false under [wsl2] in %USERPROFILE%\\.wslconfig, run wsl --shutdown, and run this wizard again"
+    IDS_PROBLEM_NOSCRIPT "the install script is missing from the XNTsrv folder (guest\\xntsrv-install.sh); install the Files for Linux guests component"
+    IDS_PROBLEM_NOWSL "wsl.exe could not be started"
+    IDS_DONE_PROBLEMS "Finished, with the problems above."
+    IDS_DISTRO_AUTOMATIC "Automatic (WSL's default)"
+    IDS_DISTRO_WSL1 "WSL 1: not supported"
+    IDS_DISTRO_WSLDEFAULT "WSL's default"
+    IDS_DISTRO_NOWSL "WSL is not installed, or did not answer."
+    IDS_DISTRO_NONE "There are no WSL distributions yet: install one (wsl --install), then run this wizard again."
+    IDS_DISTRO_COL_NAME "Distribution"
+    IDS_DISTRO_COL_VERSION "Version"
+    IDS_DISTRO_COL_NOTE "Notes"
+    IDS_APPLY_BUTTON "&Apply"
+    IDS_NEXT_BUTTON "&Next"
 END

@@ -25,9 +25,10 @@ You need Windows 10 or 11 (64-bit) with WSL 2. Linux machines other than WSL (VM
 3. **Set up the bridge services.** The installer's last page offers to **launch the Bridge Service Setup Wizard** (ticked). It asks, page by page:
    - whether XNTsrv starts when any Windows user logs in (the Session service);
    - which routes Linux programs may use: **WSL**, and **TCP** for other Linux machines;
-   - for each route, sound, and its encryption: encrypted only (recommended), encrypted or unencrypted, or unencrypted only.
+   - for each route, sound, and its encryption: encrypted only (recommended), encrypted or unencrypted, or unencrypted only;
+   - which of your WSL distributions get the bridge, installed or updated now (that needs an internet connection, for the sound packages), and which is XNTsrv's default distribution.
 
-   At **Finish** it applies them, and Windows asks for an administrator's permission. It starts from your current settings (or, the first time, from the recommended ones: Session and WSL on), so run it again any time from the Start menu (**XNTsrv**, **Bridge Service Setup Wizard**). Until you run it, a new install leaves the services off.
+   **Apply** applies them, Windows asking for an administrator's permission for the services, and then installs the bridge in the distributions you ticked, showing what each one did. That replaces [step 2 of WSL setup](01-setup-wsl.md) for those distributions. It starts from your current settings (or, the first time, from the recommended ones: Session and WSL on), so run it again any time from the Start menu (**XNTsrv**, **Bridge Service Setup Wizard**). Until you run it, a new install leaves the services off.
 
 4. **Turn WSLg off**, since XNTsrv takes its place. Add this to `%USERPROFILE%\.wslconfig`:
 

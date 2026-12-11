@@ -11,3 +11,13 @@ endif()
 
 # Builds every page and closes again: the dialogs and strings load.
 add_test(NAME wizard-pages COMMAND xntsrvbwiz --self-test)
+
+# Reading wsl.exe's list of distributions, from samples (one captured).
+add_executable(wsl-list-test test/wsl-list-test.cpp)
+if(NOT MSVC)
+  # One file, with no MinGW runtime DLLs to find.
+  target_link_options(wsl-list-test PRIVATE -static)
+else()
+  set_property(TARGET wsl-list-test PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+add_test(NAME wsl-list COMMAND wsl-list-test)
