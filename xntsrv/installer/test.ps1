@@ -324,6 +324,27 @@ if ($byService) {
     if (-not $refused) { CookieDiagnostics $info }
     $env:XAUTHORITY = $cookiePath
 
+    # A cookie holding the bytes Windows' text mode mangles (0x1A ends the
+    # file, 0x0D 0x0A shrinks) is still read whole: once, read as no entry,
+    # it let local clients in without a cookie.
+    Stop-Service XNTsrvSession
+    $null = WaitFor { (ServerIds).Count -eq 0 } 15
+    $magic = [Text.Encoding]::ASCII.GetBytes('MIT-MAGIC-COOKIE-1')
+    $secret = [byte[]](0x1A, 0x0D, 0x0A, 0x1A, 0x41, 0x0D, 0x0A, 0x00, 0xFF, 0x1A, 0x10, 0x20, 0x0D, 0x0A, 0x1A, 0x7F)
+    [IO.File]::WriteAllBytes($cookiePath, [byte[]](0xFF, 0xFF, 0, 0, 0, 0, 0, 18) + $magic + [byte[]](0, 16) + $secret)
+    Start-Service XNTsrvSession
+    $null = WaitFor { (ServerIds).Count -eq 1 } 30
+    Start-Sleep -Seconds 5
+    $env:XAUTHORITY = Join-Path $env:TEMP 'no-such-cookie'
+    $info = & "$dir\xwininfo.exe" -root -display 127.0.0.1:0 2>&1 | Out-String
+    $refused = $info -notmatch 'Width: \d+'
+    Check 'a cookie with bytes 0x1A and 0x0D 0x0A in it: a client without it is refused at 127.0.0.1:0' $refused
+    if (-not $refused) { CookieDiagnostics $info }
+    $env:XAUTHORITY = $cookiePath
+    $info = & "$dir\xwininfo.exe" -root -display 127.0.0.1:0 2>&1 | Out-String
+    Check 'a cookie with bytes 0x1A and 0x0D 0x0A in it: a client with it is served' ($info -match 'Width: \d+')
+    Remove-Item $cookiePath
+
     # A server it did not start is left alone, and none is added beside it.
     Stop-Service XNTsrvSession
     $null = WaitFor { (ServerIds).Count -eq 0 } 15
