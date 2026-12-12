@@ -97,15 +97,15 @@ In intended order.
 ## Plan by version
 
 - **0.1.x** (branch `release-0.1`, from `v0.1.6-beta1`): fixes and tests only, merged forward into master. A final 0.1.6 can be tagged there.
-- **0.2.0** (master): the wizard's WSL distributions, bridge install and Vista-style summary, and XNTsrv's icon. Done; to be tagged.
+- **0.2.0**: the wizard's WSL distributions, bridge install and Vista-style summary, and XNTsrv's icon. Not released on its own: it ships in 0.2.1.
 - **0.2.1 to 0.2.5:** X server work and bug fixes, released as each lands rather than saved up for 0.2.5. Roughly in order:
-  - **The pointer in games.** On the WSL laptop every Quake fork built there (all with SDL input) never captured the mouse: the pointer went off to a corner of the screen, and the view spun endlessly as soon as a game started. To look at: pointer grabs and warps (`XGrabPointer`, `XWarpPointer`, XInput2 raw motion, which SDL's relative mouse mode uses) in multiwindow mode, where the Windows pointer is not confined to the window (nothing in the server calls `ClipCursor`) and may not be moved back (`winWarpCursor` in `wincursor.c` does call `SetCursorPos`). Candidate for its own release.
-  - **Fullscreen.** `_NET_WM_STATE_FULLSCREEN` is already read in `winmultiwindowwm.c`; check what it does, and make fullscreen windows cover their monitor with no frame, the taskbar included (exclusive mode too?). Can ship together with the pointer fix.
+  - ~~**The pointer in games.**~~ Done in 0.2.1: raw motion from Windows' Raw Input, pointer confinement with `ClipCursor`, and the Windows pointer hidden when X shows none.
+  - ~~**Fullscreen.**~~ Done in 0.2.1: `_NET_WM_STATE_FULLSCREEN` honoured at any time (frameless, the whole monitor, the taskbar told), and the `_NET_SUPPORTING_WM_CHECK` window GTK and Qt need. Still to look at: exclusive mode, programs that change the screen's resolution.
   - **Windows' own pointers** (item 13.6), soon after fullscreen. X programs name the cursors they ask for, so the server can show the real Windows pointer for those: the user's scheme and size exactly, animations, and pointers that invert what is under them (the text I-beam), which the converted cursor theme can only draw black (13.7). It replaces the converted theme and its three-quarter size.
   - **Always on top.** `_NET_WM_STATE_ABOVE` is already read, and the window menu can get an "Always on Top" entry through XWinrc (`ALWAYSONTOP`); make it a default entry of every X window's window menu, and check that the state reaches X programs both ways.
   - **A pop-out view,** like browsers' picture-in-picture: a small, always-on-top, scaled copy of an X window.
   - **Windows drawn as X intends them:** `xeyes`' title bar showing through, frames and their absence under DWM.
-  - **Bug fixes** as found, among them the cookie check that fails now and then at 127.0.0.1 (waiting for a recurrence with the `auth.c` logging).
+  - **Bug fixes** as found. (The cookie check that failed now and then: the cookie file read in text mode, fixed in 0.1.6-beta2.)
 - **0.3:** the Windows side. First a design note for system-wide and per-user setups, then the control panel (item 8; overview, WSL and TCP tabs, Edit System-Wide Settings relaunching elevated), system-wide WSL and per-user installs as the design note settles them, the remaining cosmetic touches to the wizard and installer, and close to it Event Log output (item 7) and localization (item 18).
 
 ## Known gaps
