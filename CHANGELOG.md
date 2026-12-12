@@ -3,6 +3,41 @@
 Each release's section becomes its release notes on GitHub (the release
 workflow copies it), so write it for people installing XNTsrv.
 
+## 0.1.6-beta2
+
+The second beta of XNTsrv 0.1.6. **It fixes a security problem in
+0.1.6-beta1: please upgrade.**
+
+### Fixed
+
+- **Programs on your computer could reach the X server without its
+  cookie.** The cookie is a random secret; the server read its file as
+  text, and Windows takes one particular byte as the end of a text file.
+  About one cookie in 16 holds that byte, and on those installations the
+  server read no cookie at all, so any program on the computer could
+  connect to it: see what is on your screen and type into your windows.
+  Other computers could get in the same way only through XNTsrv's TCP
+  route with its encryption set to optional or disabled; with the default,
+  enforced, only connections holding your key get through. The file is now
+  read as it is, and your cookie stays the same across the upgrade.
+- The server reads the cookie file again whenever it changes, not only when
+  it gets newer: a file replaced within the same second was missed.
+
+**Install:** run `xntsrv-0.1.6-beta2-setup.exe` on Windows over beta1 (it is
+not code-signed yet, so SmartScreen warns: "More info", then "Run anyway");
+your settings are kept. On a new installation, the **Bridge Service Setup
+Wizard** at the end sets up the services. Turn WSLg off and restart WSL,
+then install the bridge in each WSL distribution (installations of beta1's
+bridge need nothing new):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/dimmskii/xntsrv/v0.1.6-beta2/xntsrv/bridge/xntsrv-install.sh | sudo env XNTSRV_BASE_URL=https://raw.githubusercontent.com/dimmskii/xntsrv/v0.1.6-beta2/xntsrv/bridge bash
+```
+
+See the [installation guide](https://github.com/dimmskii/xntsrv/blob/v0.1.6-beta2/docs/en-US/setup/00-installation.md)
+for the details. The version is 0.1.6.9200 (Apps, and each program's
+`--version`). Everything else is as in 0.1.6-beta1, below.
+
 ## 0.1.6-beta1
 
 The first beta of XNTsrv 0.1.6, its first release: an X server for Windows,
