@@ -39,6 +39,26 @@
    seem to be the case
 */
 
+/* BEGIN XNTsrv */
+/* Tell the taskbar that a window covers its monitor as a fullscreen one, so
+   that it gets out of the way while that window is active. */
+void winMarkFullscreenWindow(HWND hWnd, Bool fullscreen)
+{
+  ITaskbarList2* pTaskbarList = NULL;
+
+  if (SUCCEEDED(CoInitialize(NULL)))
+    {
+      if (SUCCEEDED(CoCreateInstance((const CLSID *)&CLSID_TaskbarList, NULL, CLSCTX_INPROC_SERVER, (const IID *)&IID_ITaskbarList2, (void**)&pTaskbarList)))
+        {
+          if (SUCCEEDED(pTaskbarList->lpVtbl->HrInit(pTaskbarList)))
+            pTaskbarList->lpVtbl->MarkFullscreenWindow(pTaskbarList, hWnd, fullscreen);
+          pTaskbarList->lpVtbl->Release(pTaskbarList);
+        }
+      CoUninitialize();
+    }
+}
+/* END XNTsrv */
+
 void winShowWindowOnTaskbar(HWND hWnd, Bool show)
 {
   ITaskbarList* pTaskbarList = NULL;

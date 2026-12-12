@@ -103,6 +103,7 @@ extern void winSetAuthorization(void);
 
 #define HINT_MAX	(1L<<0)
 #define HINT_MIN	(1L<<1)
+#define HINT_FULLSCREEN	(1L<<2)     /* XNTsrv */
 
 /*
  * Local structures
@@ -173,6 +174,8 @@ static void
 
 static void
  UpdateName(WMInfoPtr pWMInfo, xcb_window_t iWindow);
+
+static void SetFullscreen(WMInfoPtr pWMInfo, xcb_window_t iWindow, int action);  /* XNTsrv */
 
 static void *winMultiWindowWMProc(void *pArg);
 
@@ -247,6 +250,9 @@ MessageName(winWMMessagePtr msg)
       break;
     case WM_WM_HINTS_EVENT:
       return "WM_WM_HINTS_EVENT";
+      break;
+    case WM_WM_FULLSCREEN:      /* XNTsrv */
+      return "WM_WM_FULLSCREEN";
       break;
     default:
       return "Unknown Message";
@@ -708,6 +714,11 @@ UpdateStyle(WMInfoPtr pWMInfo, xcb_window_t iWindow, unsigned long *maxmin, int 
     if (!hWnd)
         return;
 
+    /* XNTsrv: a fullscreen window keeps no frame whatever its hints say;
+     * they are applied again when it leaves fullscreen (SetFullscreen). */
+    if (GetProp(hWnd, WIN_FULLSCREEN_PROP))
+        return;
+
     /* Determine the Window style, which determines borders and clipping region... */
     winApplyHints(pWMInfo, iWindow, hWnd, &zstyle, maxmin);
     if (extra)
@@ -881,6 +892,121 @@ UpdateState(WMInfoPtr pWMInfo, xcb_window_t iWindow, int state)
     }
 }
 
+/* BEGIN XNTsrv */
+/*
+ * Fullscreen (_NET_WM_STATE_FULLSCREEN): the window loses its frame and
+ * covers its whole monitor, taskbar included, until the client asks for it
+ * back. What it had before (style and placement) is kept in a window
+ * property meanwhile, and UpdateStyle leaves the window alone.
+ */
+
+typedef struct {
+    LONG_PTR style;
+    LONG_PTR exStyle;
+    WINDOWPLACEMENT placement;
+} XntFullscreenSave;
+
+/* Add or remove _NET_WM_STATE_FULLSCREEN in the window's _NET_WM_STATE. */
+static void
+SetNetWmStateFullscreen(WMInfoPtr pWMInfo, xcb_window_t iWindow, Bool on)
+{
+    xcb_atom_t fullscreen = pWMInfo->ewmh._NET_WM_STATE_FULLSCREEN;
+    xcb_get_property_cookie_t cookie =
+        xcb_get_property(pWMInfo->conn, FALSE, iWindow,
+                         pWMInfo->ewmh._NET_WM_STATE, XCB_ATOM_ATOM, 0, INT_MAX);
+    xcb_get_property_reply_t *reply =
+        xcb_get_property_reply(pWMInfo->conn, cookie, NULL);
+    int nitems = 0, i, o = 0;
+    xcb_atom_t *pAtom = NULL, *atoms;
+    Bool had = FALSE;
+
+    if (reply) {
+        nitems = xcb_get_property_value_length(reply) / sizeof(xcb_atom_t);
+        pAtom = xcb_get_property_value(reply);
+    }
+    atoms = alloca((nitems + 1) * sizeof(xcb_atom_t));
+    for (i = 0; i < nitems; i++) {
+        if (pAtom[i] == fullscreen)
+            had = TRUE;
+        else
+            atoms[o++] = pAtom[i];
+    }
+    if (on)
+        atoms[o++] = fullscreen;
+    if (had != on)
+        xcb_change_property(pWMInfo->conn, XCB_PROP_MODE_REPLACE, iWindow,
+                            pWMInfo->ewmh._NET_WM_STATE, XCB_ATOM_ATOM, 32,
+                            o, (unsigned char *) atoms);
+    free(reply);
+}
+
+static void
+SetFullscreen(WMInfoPtr pWMInfo, xcb_window_t iWindow, int action)
+{
+    HWND hWnd = getHwnd(pWMInfo, iWindow);
+    XntFullscreenSave *save;
+    Bool on;
+
+    if (!hWnd) {
+        /* Not shown yet: the property says what to do when it is (winApplyHints) */
+        if (action != XCB_EWMH_WM_STATE_TOGGLE)
+            SetNetWmStateFullscreen(pWMInfo, iWindow, action == XCB_EWMH_WM_STATE_ADD);
+        return;
+    }
+
+    save = GetProp(hWnd, WIN_FULLSCREEN_PROP);
+    on = action == XCB_EWMH_WM_STATE_TOGGLE ? save == NULL
+        : action == XCB_EWMH_WM_STATE_ADD;
+
+    if (on && !save) {
+        MONITORINFO mi = { .cbSize = sizeof(mi) };
+
+        save = calloc(1, sizeof(*save));
+        if (!save)
+            return;
+        save->style = GetWindowLongPtr(hWnd, GWL_STYLE);
+        save->exStyle = GetWindowLongPtr(hWnd, GWL_EXSTYLE);
+        save->placement.length = sizeof(save->placement);
+        GetWindowPlacement(hWnd, &save->placement);
+        if (!GetMonitorInfo(MonitorFromWindow(hWnd, MONITOR_DEFAULTTONEAREST), &mi)) {
+            free(save);
+            return;
+        }
+        SetProp(hWnd, WIN_FULLSCREEN_PROP, save);
+
+        /* A maximized window would keep the work area's size */
+        if (IsZoomed(hWnd))
+            ShowWindow(hWnd, SW_RESTORE);
+        SetWindowLongPtr(hWnd, GWL_STYLE,
+                         (save->style & ~(WS_CAPTION | WS_THICKFRAME | WS_SYSMENU |
+                                          WS_MINIMIZEBOX | WS_MAXIMIZEBOX |
+                                          WS_MAXIMIZE)) | WS_POPUP);
+        SetWindowLongPtr(hWnd, GWL_EXSTYLE,
+                         save->exStyle & ~(WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE |
+                                           WS_EX_DLGMODALFRAME | WS_EX_STATICEDGE));
+        SetWindowPos(hWnd, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top,
+                     mi.rcMonitor.right - mi.rcMonitor.left,
+                     mi.rcMonitor.bottom - mi.rcMonitor.top,
+                     SWP_FRAMECHANGED | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
+        winMarkFullscreenWindow(hWnd, TRUE);
+    }
+    else if (!on && save) {
+        unsigned long maxmin = 0;
+
+        RemoveProp(hWnd, WIN_FULLSCREEN_PROP);
+        winMarkFullscreenWindow(hWnd, FALSE);
+        SetWindowLongPtr(hWnd, GWL_STYLE, save->style);
+        SetWindowLongPtr(hWnd, GWL_EXSTYLE, save->exStyle);
+        SetWindowPlacement(hWnd, &save->placement);
+        /* And the frame as the hints now ask for it */
+        UpdateStyle(pWMInfo, iWindow, &maxmin, 1);
+        free(save);
+    }
+
+    SetNetWmStateFullscreen(pWMInfo, iWindow, on);
+}
+/* END XNTsrv */
+
 #if 0
 /*
  * Fix up any differences between the X11 and Win32 window stacks
@@ -1016,7 +1142,9 @@ winMultiWindowWMProc(void *pArg)
               It only makes sense to apply minimize/maximize override as the
               initial state, otherwise that state can't be changed.
             */
-            if (maxmin & HINT_MAX)
+            if (maxmin & HINT_FULLSCREEN)       /* XNTsrv */
+                SetFullscreen(pWMInfo, pNode->msg.iWindow, XCB_EWMH_WM_STATE_ADD);   /* XNTsrv */
+            else if (maxmin & HINT_MAX)         /* XNTsrv: else */
                 SendMessage(pNode->msg.hwndWindow, WM_SYSCOMMAND, SC_MAXIMIZE, 0);
             else if (maxmin & HINT_MIN)
                 SendMessage(pNode->msg.hwndWindow, WM_SYSCOMMAND, SC_MINIMIZE, 0);
@@ -1108,6 +1236,12 @@ winMultiWindowWMProc(void *pArg)
         case WM_WM_CHANGE_STATE:
             UpdateState(pWMInfo, pNode->msg.iWindow, pNode->msg.dwID);
             break;
+
+        /* BEGIN XNTsrv */
+        case WM_WM_FULLSCREEN:
+            SetFullscreen(pWMInfo, pNode->msg.iWindow, pNode->msg.dwID);
+            break;
+        /* END XNTsrv */
 
         default:
             ErrorF("winMultiWindowWMProc - Unknown Message.  Exiting.\n");
@@ -1561,6 +1695,17 @@ winMultiWindowXMsgProc(void *pArg)
                 int action = client_msg->data.data32[0];
                 int state = -1;
 
+                /* BEGIN XNTsrv: fullscreen, either of the two properties */
+                if (client_msg->data.data32[1] == pProcArg->pWMInfo->ewmh._NET_WM_STATE_FULLSCREEN ||
+                    client_msg->data.data32[2] == pProcArg->pWMInfo->ewmh._NET_WM_STATE_FULLSCREEN) {
+                    memset(&msg, 0, sizeof(msg));
+                    msg.msg = WM_WM_FULLSCREEN;
+                    msg.iWindow = client_msg->window;
+                    msg.dwID = action;
+                    winSendMessageToWM(pProcArg->pWMInfo, &msg);
+                }
+                /* END XNTsrv */
+
                 if (action == XCB_EWMH_WM_STATE_ADD) {
                     if ((client_msg->data.data32[1] == pProcArg->pWMInfo->ewmh._NET_WM_STATE_MAXIMIZED_VERT) &&
                         (client_msg->data.data32[2] == pProcArg->pWMInfo->ewmh._NET_WM_STATE_MAXIMIZED_HORZ))
@@ -1585,7 +1730,7 @@ winMultiWindowXMsgProc(void *pArg)
                     if (client_msg->data.data32[1] == pProcArg->pWMInfo->ewmh._NET_WM_STATE_HIDDEN)
                         state = XCB_ICCCM_WM_STATE_NORMAL;
                 }
-                else {
+                else if (action != XCB_EWMH_WM_STATE_TOGGLE) {  /* XNTsrv: toggle is handled for fullscreen */
                     ErrorF("winMultiWindowXMsgProc: ClientMEssage _NET_WM_STATE unsupported action %d\n", action);
                 }
 
@@ -1789,10 +1934,39 @@ winInitMultiWindowWM(WMInfoPtr pWMInfo, WMProcArgPtr pProcArg)
                     pWMInfo->ewmh._NET_WM_STATE_SKIP_TASKBAR,
                     pWMInfo->ewmh._NET_WM_STATE_MAXIMIZED_VERT,
                     pWMInfo->ewmh._NET_WM_STATE_MAXIMIZED_HORZ,
+                    pWMInfo->ewmh._NET_WM_STATE_FULLSCREEN,     /* XNTsrv */
                 };
 
             xcb_ewmh_set_supported(&pWMInfo->ewmh, pProcArg->dwScreen,
                                    ARRAY_SIZE(supported), supported);
+
+            /* BEGIN XNTsrv: the window that shows an EWMH window manager is
+             * running, as _NET_SUPPORTED claimed and no window did. GTK (so
+             * Firefox) and Qt look for it, and without it use none of
+             * _NET_SUPPORTED: Firefox never asked for fullscreen. */
+            {
+                xcb_window_t root = pWMInfo->ewmh.screens[pProcArg->dwScreen]->root;
+                xcb_window_t check = xcb_generate_id(pWMInfo->conn);
+                uint32_t override = 1;
+
+                /* Only what our libxcb.def exports: the _checked request,
+                 * and the properties set directly */
+                xcb_void_cookie_t cookie =
+                    xcb_create_window_checked(pWMInfo->conn, XCB_COPY_FROM_PARENT, check, root,
+                                              -100, -100, 1, 1, 0, XCB_WINDOW_CLASS_INPUT_ONLY,
+                                              XCB_COPY_FROM_PARENT, XCB_CW_OVERRIDE_REDIRECT, &override);
+                xcb_discard_reply(pWMInfo->conn, cookie.sequence);
+                xcb_change_property(pWMInfo->conn, XCB_PROP_MODE_REPLACE, root,
+                                    pWMInfo->ewmh._NET_SUPPORTING_WM_CHECK,
+                                    XCB_ATOM_WINDOW, 32, 1, &check);
+                xcb_change_property(pWMInfo->conn, XCB_PROP_MODE_REPLACE, check,
+                                    pWMInfo->ewmh._NET_SUPPORTING_WM_CHECK,
+                                    XCB_ATOM_WINDOW, 32, 1, &check);
+                xcb_change_property(pWMInfo->conn, XCB_PROP_MODE_REPLACE, check,
+                                    pWMInfo->atmNetWmName, pWMInfo->atmUtf8String,
+                                    8, strlen("XNTsrv"), "XNTsrv");
+            }
+            /* END XNTsrv */
         }
         else {
             ErrorF("winInitMultiWindowWM - xcb_ewmh_init_atoms() failed\n");
@@ -2006,7 +2180,7 @@ winApplyHints(WMInfoPtr pWMInfo, xcb_window_t iWindow, HWND hWnd, HWND * zstyle,
                 if (pAtom[i] == hiddenState)
                     *maxmin |= HINT_MIN;
                 else if (pAtom[i] == fullscreenState)
-                    *maxmin |= HINT_MAX;
+                    *maxmin |= HINT_FULLSCREEN;     /* XNTsrv: was HINT_MAX */
                 if (pAtom[i] == belowState)
                     *zstyle = HWND_BOTTOM;
                 else if (pAtom[i] == aboveState)

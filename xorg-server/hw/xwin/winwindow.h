@@ -60,6 +60,7 @@ extern const char WIN_WINDOW_PROP[];
 extern const char WIN_WID_PROP[];
 extern const char WIN_NEEDMANAGE_PROP[];
 extern const char WIN_STATE_PROP[];
+extern const char WIN_FULLSCREEN_PROP[];   /* XNTsrv */
 
 #define VCXSRV_SIGNATURE        0xdeaddeadL
 
@@ -108,6 +109,7 @@ typedef struct _winWMMessageRec {
 #define		WM_WM_MAP_UNMANAGED	(WM_USER + 12)
 #define		WM_WM_MAP_MANAGED	(WM_USER + 13)
 #define		WM_WM_HINTS_EVENT	(WM_USER + 14)
+#define		WM_WM_FULLSCREEN	(WM_USER + 15)     /* XNTsrv */
 
 #define		MwmHintsDecorations	(1L << 1)
 
@@ -167,5 +169,8 @@ void
 
 void
  winShowWindowOnTaskbar(HWND hWnd, Bool show);
+
+void
+ winMarkFullscreenWindow(HWND hWnd, Bool fullscreen);    /* XNTsrv */
 
 #endif
